@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Gulaman order-booking — internal Flask app (admin + view-only)."""
+import os, sqlite3, calendar, datetime
+from functools import wraps
+from flask import (Flask, g, render_template, request, redirect, url_for,
+                   session, flash, abort)
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DB = os.path.join(BASE, "gulaman.db")
+
+# --- CHANGE THESE before handing it to your brother (or set env vars) ---
+ADMIN_PASSWORD = os.environ.get("GULAMAN_ADMIN_PW", "admin123")
+VIEWER_PASSWORD = os.environ.get("GULAMAN_VIEWER_PW", "view123")
+USERS = {
+    "admin":  {"pw": ADMIN_PASSWORD,  "role": "admin"},
+    "viewer": {"pw": VIEWER_PASSWORD, "role": "viewer"},
+}
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("GULAMAN_SECRET", "change-me-please")
+STATUSES = ["pending", "confirmed", "delivered", "cancelled"]
+
+# ---------- db ----------
+def db():
+    if "db" not in g:
+        g.db = sqlite3.connect(DB)
+        g.db.row_factory = sqlite3.Row
+    return g.db
+
+@app.teardown_appcontext
+def close_db(exc):
+    d = g.pop("db", None)
+    if d is not None:
+        d.close()
+
+def init_db():
+    con = sqlite3.connect(DB)
+    con.execute("""CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_name TEXT NOT NULL,
+        contact TEXT,
+        order_date TEXT NOT NULL,
+        order_time TEXT,
+        items TEXT NOT NULL,
+        total REAL DEFAULT 0,
+        delivery_fee REAL DEFAULT 0,
+        down_payment REAL DEFAULT 0,
+        note TEXT,
+        status TEXT DEFAULT 'pending',
+        created_at TEXT
+    )""")
+    con.commit(); con.close()
+
+# ---------- auth ----------
+def login_required(f):
+    @wraps(f)
+    def w(*a, **k):
+        if "user" not in session:
+            return redirect(url_for("login"))
+        return f(*a, **k)
+    return w
+
+def admin_required(f):
+    @wraps(f)
+    def w(*a, **k):
+        if session.get("role") != "admin":
+            abort(403)
+        return f(*a, **k)
+    return w
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        u = request.form.get("username", "").strip()
+        p = request.form.get("password", "")
+        acct = USERS.get(u)
+        if acct and p == acct["pw"]:
+            session["user"] = u
+            session["role"] = acct["role"]
+            return redirect(url_for("calendar_view"))
+        flash("Wrong username or password.")
+    return render_template("login.html")
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+# ---------- helpers ----------
+def peso(v):
+    try:
+        return "₱{:,.2f}".format(float(v or 0))
+    except Exception:
+        return "₱0.00"
+app.jinja_env.filters["peso"] = peso
+
+def order_balance(o):
+    return (o["total"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
+app.jinja_env.globals["balance"] = order_balance
+
+def form_order():
+    def num(x):
+        try:
+            return float(request.form.get(x) or 0)
+        except ValueError:
+            return 0
+    return {
+        "customer_name": request.form.get("customer_name", "").strip(),
+        "contact": request.form.get("contact", "").strip(),
+        "order_date": request.form.get("order_date", "").strip(),
+        "order_time": request.form.get("order_time", "").strip(),
+        "items": request.form.get("items", "").strip(),
+        "total": num("total"),
+        "delivery_fee": num("delivery_fee"),
+        "down_payment": num("down_payment"),
+        "note": request.form.get("note", "").strip(),
+        "status": request.form.get("status", "pending"),
+    }
+
+# ---------- calendar ----------
+@app.route("/")
+@login_required
+def home():
+    return redirect(url_for("calendar_view"))
+
+@app.route("/calendar")
+@login_required
+def calendar_view():
+    today = datetime.date.today()
+    try:
+        year = int(request.args.get("year", today.year))
+        month = int(request.args.get("month", today.month))
+    except ValueError:
+        year, month = today.year, today.month
+    weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
+    prefix = f"{year:04d}-{month:02d}-"
+    rows = db().execute(
+        "SELECT order_date, COUNT(*) c FROM orders WHERE order_date LIKE ? GROUP BY order_date",
+        (prefix + "%",)).fetchall()
+    counts = {}
+    for r in rows:
+        try:
+            counts[int(r["order_date"][8:10])] = r["c"]
+        except Exception:
+            pass
+    prev = datetime.date(year, month, 1) - datetime.timedelta(days=1)
+    nxt = (datetime.date(year, month, 28) + datetime.timedelta(days=10)).replace(day=1)
+    return render_template("calendar.html", year=year, month=month,
+                           month_name=calendar.month_name[month], weeks=weeks,
+                           counts=counts, prefix=prefix, today=today.isoformat(),
+                           prev=prev, nxt=nxt)
+
+# ---------- orders ----------
+@app.route("/orders")
+@login_required
+def orders():
+    q = "SELECT * FROM orders WHERE 1=1"
+    args = []
+    date = request.args.get("date")
+    status = request.args.get("status")
+    if date:
+        q += " AND order_date = ?"; args.append(date)
+    if status in STATUSES:
+        q += " AND status = ?"; args.append(status)
+    q += " ORDER BY order_date DESC, order_time DESC"
+    rows = db().execute(q, args).fetchall()
+    return render_template("orders.html", orders=rows, statuses=STATUSES,
+                           date=date or "", status=status or "")
+
+@app.route("/orders/<int:oid>")
+@login_required
+def order_detail(oid):
+    o = db().execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+    if not o:
+        abort(404)
+    return render_template("order_detail.html", o=o)
+
+@app.route("/orders/new", methods=["GET", "POST"])
+@login_required
+@admin_required
+def order_new():
+    if request.method == "POST":
+        d = form_order()
+        if not (d["customer_name"] and d["order_date"] and d["items"]):
+            flash("Customer, date, and order details are required.")
+            return render_template("order_form.html", o=d, statuses=STATUSES, new=True)
+        db().execute("""INSERT INTO orders
+            (customer_name,contact,order_date,order_time,items,total,delivery_fee,
+             down_payment,note,status,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
+             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
+             datetime.datetime.now().isoformat(timespec="minutes")))
+        db().commit()
+        flash("Order added.")
+        return redirect(url_for("orders"))
+    return render_template("order_form.html", o=None, statuses=STATUSES, new=True)
+
+@app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
+@login_required
+@admin_required
+def order_edit(oid):
+    o = db().execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+    if not o:
+        abort(404)
+    if request.method == "POST":
+        d = form_order()
+        if not (d["customer_name"] and d["order_date"] and d["items"]):
+            flash("Customer, date, and order details are required.")
+            return render_template("order_form.html", o=d, statuses=STATUSES, new=False)
+        db().execute("""UPDATE orders SET customer_name=?,contact=?,order_date=?,order_time=?,
+            items=?,total=?,delivery_fee=?,down_payment=?,note=?,status=? WHERE id=?""",
+            (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
+             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
+        db().commit()
+        flash("Order updated.")
+        return redirect(url_for("order_detail", oid=oid))
+    return render_template("order_form.html", o=o, statuses=STATUSES, new=False)
+
+@app.route("/orders/<int:oid>/delete", methods=["POST"])
+@login_required
+@admin_required
+def order_delete(oid):
+    db().execute("DELETE FROM orders WHERE id=?", (oid,))
+    db().commit()
+    flash("Order deleted.")
+    return redirect(url_for("orders"))
+
+if __name__ == "__main__":
+    init_db()
+    app.run(host="0.0.0.0", port=5000, debug=False)

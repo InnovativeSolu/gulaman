@@ -1,0 +1,4 @@
+.venv/
+gulaman.db
+__pycache__/
+*.pyc

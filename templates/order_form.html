@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>{{ 'New order' if new else 'Edit order' }}</h1>
+  <form method="post">
+    <label>Customer name* <input name="customer_name" value="{{ o['customer_name'] if o else '' }}" required></label>
+    <label>Contact number <input name="contact" value="{{ o['contact'] if o else '' }}"></label>
+    <div class="row">
+      <label>Date* <input type="date" name="order_date" value="{{ o['order_date'] if o else '' }}" required></label>
+      <label>Time <input type="time" name="order_time" value="{{ o['order_time'] if o else '' }}"></label>
+    </div>
+    <label>Order details* <textarea name="items" rows="3" required>{{ o['items'] if o else '' }}</textarea></label>
+    <div class="row">
+      <label>Total ₱ <input type="number" step="0.01" min="0" name="total" value="{{ o['total'] if o else '' }}"></label>
+      <label>Delivery fee ₱ <input type="number" step="0.01" min="0" name="delivery_fee" value="{{ o['delivery_fee'] if o else '' }}"></label>
+      <label>Down payment ₱ <input type="number" step="0.01" min="0" name="down_payment" value="{{ o['down_payment'] if o else '' }}"></label>
+    </div>
+    <label>Status
+      <select name="status">
+        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o and o['status'] == s }}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Note <textarea name="note" rows="2">{{ o['note'] if o else '' }}</textarea></label>
+    <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
+  </form>
+</div>
+{% endblock %}

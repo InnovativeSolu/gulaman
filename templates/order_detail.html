@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>{{ o['customer_name'] }}</h1>
+  <p class="muted">{{ o['order_date'] }} {{ o['order_time'] }} &middot;
+     <span class="pill {{ o['status'] }}">{{ o['status'] }}</span></p>
+  <dl>
+    <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
+    <dt>Order</dt><dd>{{ o['items'] }}</dd>
+    <dt>Total</dt><dd>{{ o['total']|peso }}</dd>
+    <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso }}</dd>
+    <dt>Down payment</dt><dd>{{ o['down_payment']|peso }}</dd>
+    <dt>Balance</dt><dd class="bal">{{ balance(o)|peso }}</dd>
+    <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>
+    <dt>Created</dt><dd class="muted">{{ o['created_at'] }}</dd>
+  </dl>
+  {% if session.get('role') == 'admin' %}
+  <div class="actions">
+    <a class="btn" href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>
+    <form method="post" action="{{ url_for('order_delete', oid=o['id']) }}"
+          onsubmit="return confirm('Delete this order?')">
+      <button class="btn danger" type="submit">Delete</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
