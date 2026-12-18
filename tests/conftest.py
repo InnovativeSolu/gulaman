@@ -1,4 +1,4 @@
-import importlib, os, sys
+import datetime, importlib, os, sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +36,6 @@ def viewer(app):
     return c
 
 
-ORDER = {"customer_name": "Ana", "contact": "0917", "order_date": "2026-12-20",
+ORDER = {"customer_name": "Ana", "contact": "0917", "order_date": datetime.date.today().isoformat(),
          "order_time": "10:00", "items": "2 gallons", "total": "600",
          "delivery_fee": "50", "down_payment": "200", "note": "", "status": "pending"}

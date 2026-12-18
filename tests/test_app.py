@@ -1,3 +1,4 @@
+import datetime
 import pytest
 from conftest import ORDER
 
@@ -51,7 +52,8 @@ def test_required_fields(app, admin):
 
 def test_calendar_counts(app, admin):
     admin.post("/orders/new", data=ORDER)
-    r = admin.get("/calendar?year=2026&month=12")
+    t = datetime.date.today()
+    r = admin.get(f"/calendar?year={t.year}&month={t.month}")
     assert r.status_code == 200 and b'class="badge">1<' in r.data
 
 
@@ -59,21 +61,33 @@ def test_missing_order_404(admin):
     assert admin.get("/orders/999").status_code == 404
 
 
-# ---------- known bugs from REVIEW.md: flip to passing as they get fixed ----------
+# ---------- REVIEW.md #4, #5, #10 ----------
 
-@pytest.mark.xfail(strict=True, reason="REVIEW #4: bad month/year -> 500")
 @pytest.mark.parametrize("qs", ["month=13", "year=0", "year=10000"])
 def test_calendar_bad_input(admin, qs):
     assert admin.get(f"/calendar?{qs}").status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason="REVIEW #5: no server-side validation")
 @pytest.mark.parametrize("field,value", [
     ("order_date", "garbage"), ("order_date", "2323-12-31"),
-    ("down_payment", "-500"), ("total", "inf"), ("status", "hacked")])
+    ("down_payment", "-500"), ("total", "inf"), ("total", "nan"), ("total", "abc"),
+    ("down_payment", "1000"), ("order_time", "25:99"), ("status", "hacked"),
+    ("customer_name", "x" * 101)])
 def test_rejects_bad_order(app, admin, field, value):
-    admin.post("/orders/new", data={**ORDER, field: value})
-    assert rows(app) == []
+    r = admin.post("/orders/new", data={**ORDER, field: value})
+    assert r.status_code == 400 and rows(app) == []
+    assert value[:20].encode() in r.data or field == "status"   # typed value kept
+
+
+def test_edit_rejects_bad_order(app, admin):
+    admin.post("/orders/new", data=ORDER)
+    oid = rows(app)[0]["id"]
+    r = admin.post(f"/orders/{oid}/edit", data={**ORDER, "order_date": "2323-12-31"})
+    assert r.status_code == 400 and rows(app)[0]["order_date"] == ORDER["order_date"]
+
+
+def test_delete_missing_is_404(admin):
+    assert admin.post("/orders/999/delete").status_code == 404
 
 
 # ---------- security ----------

@@ -141,24 +141,53 @@ def order_balance(o):
     return (o["total"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
 app.jinja_env.globals["balance"] = order_balance
 
+LIMITS = {"customer_name": 100, "contact": 50, "items": 2000, "note": 2000}
+MAX_AMOUNT = 10_000_000
+
 def form_order():
-    def num(x):
+    """Read and validate the order form. Returns (data, errors).
+    On errors, data keeps what was typed so the form can show it again."""
+    f = request.form
+    d = {k: f.get(k, "").strip() for k in
+         ("customer_name", "contact", "order_date", "order_time", "items", "note")}
+    d["status"] = f.get("status", "pending")
+    errors = []
+    if not (d["customer_name"] and d["order_date"] and d["items"]):
+        errors.append("Customer, date, and order details are required.")
+    for k, n in LIMITS.items():
+        if len(d[k]) > n:
+            errors.append(f"{k.replace('_', ' ').capitalize()} is too long (max {n} characters).")
+    if d["order_date"]:
+        this_year = datetime.date.today().year
         try:
-            return float(request.form.get(x) or 0)
+            day = datetime.date.fromisoformat(d["order_date"])
+            if not (this_year - 5 <= day.year <= this_year + 2):
+                errors.append(f"Date {d['order_date']} looks wrong — check the year.")
+            d["order_date"] = day.isoformat()
         except ValueError:
-            return 0
-    return {
-        "customer_name": request.form.get("customer_name", "").strip(),
-        "contact": request.form.get("contact", "").strip(),
-        "order_date": request.form.get("order_date", "").strip(),
-        "order_time": request.form.get("order_time", "").strip(),
-        "items": request.form.get("items", "").strip(),
-        "total": num("total"),
-        "delivery_fee": num("delivery_fee"),
-        "down_payment": num("down_payment"),
-        "note": request.form.get("note", "").strip(),
-        "status": request.form.get("status", "pending"),
-    }
+            errors.append("Date must be a real date (YYYY-MM-DD).")
+    if d["order_time"]:
+        try:
+            d["order_time"] = datetime.time.fromisoformat(d["order_time"]).strftime("%H:%M")
+        except ValueError:
+            errors.append("Time must look like 14:30.")
+    if d["status"] not in STATUSES:
+        errors.append("Pick a status from the list.")
+    labels = {"total": "Total", "delivery_fee": "Delivery fee", "down_payment": "Down payment"}
+    money_ok = True
+    for k, label in labels.items():
+        raw = f.get(k, "").strip()
+        try:
+            v = float(raw or 0)
+            if not math.isfinite(v) or v < 0 or v > MAX_AMOUNT:
+                raise ValueError
+            d[k] = round(v, 2)
+        except ValueError:
+            d[k], money_ok = raw, False
+            errors.append(f"{label} must be a number from 0 to {MAX_AMOUNT:,}.")
+    if money_ok and d["down_payment"] > d["total"] + d["delivery_fee"]:
+        errors.append("Down payment is more than total + delivery fee.")
+    return d, errors
 
 # ---------- calendar ----------
 @app.route("/")
@@ -174,6 +203,8 @@ def calendar_view():
         year = int(request.args.get("year", today.year))
         month = int(request.args.get("month", today.month))
     except ValueError:
+        year, month = today.year, today.month
+    if not (1 <= month <= 12 and 1 <= year <= 9998):
         year, month = today.year, today.month
     weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
     prefix = f"{year:04d}-{month:02d}-"
@@ -223,10 +254,11 @@ def order_detail(oid):
 @admin_required
 def order_new():
     if request.method == "POST":
-        d = form_order()
-        if not (d["customer_name"] and d["order_date"] and d["items"]):
-            flash("Customer, date, and order details are required.")
-            return render_template("order_form.html", o=d, statuses=STATUSES, new=True)
+        d, errors = form_order()
+        if errors:
+            for e in errors:
+                flash(e)
+            return render_template("order_form.html", o=d, statuses=STATUSES, new=True), 400
         db().execute("""INSERT INTO orders
             (customer_name,contact,order_date,order_time,items,total,delivery_fee,
              down_payment,note,status,created_at)
@@ -247,10 +279,11 @@ def order_edit(oid):
     if not o:
         abort(404)
     if request.method == "POST":
-        d = form_order()
-        if not (d["customer_name"] and d["order_date"] and d["items"]):
-            flash("Customer, date, and order details are required.")
-            return render_template("order_form.html", o=d, statuses=STATUSES, new=False)
+        d, errors = form_order()
+        if errors:
+            for e in errors:
+                flash(e)
+            return render_template("order_form.html", o=d, statuses=STATUSES, new=False), 400
         db().execute("""UPDATE orders SET customer_name=?,contact=?,order_date=?,order_time=?,
             items=?,total=?,delivery_fee=?,down_payment=?,note=?,status=? WHERE id=?""",
             (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
@@ -264,7 +297,8 @@ def order_edit(oid):
 @login_required
 @admin_required
 def order_delete(oid):
-    db().execute("DELETE FROM orders WHERE id=?", (oid,))
+    if db().execute("DELETE FROM orders WHERE id=?", (oid,)).rowcount == 0:
+        abort(404)
     db().commit()
     flash("Order deleted.")
     return redirect(url_for("orders"))
