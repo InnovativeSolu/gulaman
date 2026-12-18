@@ -6,7 +6,7 @@ from flask import (Flask, g, render_template, request, redirect, url_for,
                    session, flash, abort)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB = os.path.join(BASE, "gulaman.db")
+DB = os.environ.get("GULAMAN_DB", os.path.join(BASE, "gulaman.db"))
 
 # --- CHANGE THESE before handing it to your brother (or set env vars) ---
 ADMIN_PASSWORD = os.environ.get("GULAMAN_ADMIN_PW", "admin123")
