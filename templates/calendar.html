@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="calhead">
-  <a class="btn" href="{{ url_for('calendar_view', year=prev.year, month=prev.month) }}">&larr;</a>
+  <a class="btn" href="{{ url_for('calendar_view', year=prev.year, month=prev.month) }}" aria-label="Previous month">&larr;</a>
   <h1>{{ month_name }} {{ year }}</h1>
-  <a class="btn" href="{{ url_for('calendar_view', year=nxt.year, month=nxt.month) }}">&rarr;</a>
+  <a class="btn" href="{{ url_for('calendar_view', year=nxt.year, month=nxt.month) }}" aria-label="Next month">&rarr;</a>
+  <a class="btn" href="{{ url_for('calendar_view') }}">Today</a>
 </div>
 <table class="cal">
   <thead><tr>
@@ -20,7 +21,7 @@
         <td class="{{ 'today' if ds == today else '' }}">
           <a class="daycell {{ 'has' if counts.get(day) }}" href="{{ url_for('orders', date=ds) }}">
             <span class="dnum">{{ day }}</span>
-            {% if counts.get(day) %}<span class="badge">{{ counts.get(day) }}</span>{% endif %}
+            {% if counts.get(day) %}<span class="badge" aria-label="{{ counts.get(day) }} orders">{{ counts.get(day) }}</span>{% endif %}
           </a>
         </td>
       {% endif %}

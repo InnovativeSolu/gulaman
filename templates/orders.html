@@ -1,11 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Orders{% if date %} &mdash; {{ date }}{% endif %}</h1>
+<div class="pagehead">
+  <h1>{% if date %}Orders &mdash; {{ date }}{% elif q %}Search: “{{ q }}”{% elif when == 'past' %}Past orders{% else %}Upcoming orders{% endif %}</h1>
+  {% if session.get('role') == 'admin' %}
+  <a class="btn primary" href="{{ url_for('order_new', date=date) if date else url_for('order_new') }}">+ New order{% if date %} this day{% endif %}</a>
+  {% endif %}
+</div>
+{% if not date and not q %}
+<nav class="tabs" aria-label="Which orders">
+  <a href="{{ url_for('orders', status=status or None) }}" {% if when != 'past' %}aria-current="page"{% endif %}>Upcoming</a>
+  <a href="{{ url_for('orders', when='past', status=status or None) }}" {% if when == 'past' %}aria-current="page"{% endif %}>Past</a>
+</nav>
+{% endif %}
 <form class="filters" method="get">
-  <input type="date" name="date" value="{{ date }}">
-  <select name="status">
+  {% if when == 'past' %}<input type="hidden" name="when" value="past">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Customer or contact" aria-label="Search customer or contact">
+  <input type="date" name="date" value="{{ date }}" aria-label="Date">
+  <select name="status" aria-label="Status">
     <option value="">All statuses</option>
-    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s }}</option>{% endfor %}
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s|capitalize }}</option>{% endfor %}
   </select>
   <button type="submit">Filter</button>
   <a class="btn" href="{{ url_for('orders') }}">Clear</a>
@@ -13,23 +26,22 @@
 {% if orders %}
 <table class="list">
   <thead><tr>
-    <th>Date</th><th>Time</th><th>Customer</th><th>Order</th><th>Balance</th><th>Status</th><th></th>
+    <th>Date</th><th>Time</th><th>Customer</th><th>Order</th><th>Balance</th><th>Status</th>
   </tr></thead>
   <tbody>
   {% for o in orders %}
     <tr>
-      <td>{{ o['order_date'] }}</td>
-      <td>{{ o['order_time'] }}</td>
-      <td>{{ o['customer_name'] }}</td>
-      <td>{{ o['items'][:40] }}{{ '…' if o['items']|length > 40 }}</td>
-      <td>{{ balance(o)|peso }}</td>
-      <td><span class="pill {{ o['status'] }}">{{ o['status'] }}</span></td>
-      <td><a href="{{ url_for('order_detail', oid=o['id']) }}">View</a></td>
+      <td data-label="Date"><a href="{{ url_for('order_detail', oid=o['id']) }}">{{ o['order_date'] }}</a></td>
+      <td data-label="Time">{{ o['order_time'] or '—' }}</td>
+      <td data-label="Customer"><a href="{{ url_for('order_detail', oid=o['id']) }}">{{ o['customer_name'] }}</a></td>
+      <td data-label="Order">{{ o['items'][:40] }}{{ '…' if o['items']|length > 40 }}</td>
+      <td data-label="Balance" class="num">{{ balance(o)|peso }}</td>
+      <td data-label="Status"><span class="pill {{ o['status'] }}">{{ o['status'] }}</span></td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p class="muted">No orders{% if date %} on {{ date }}{% endif %}.</p>
+<p class="empty-state">No {{ 'past ' if when == 'past' and not date and not q }}orders{% if date %} on {{ date }}{% elif q %} match “{{ q }}”{% elif when != 'past' %} coming up{% endif %}.</p>
 {% endif %}
 {% endblock %}

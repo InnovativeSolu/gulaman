@@ -17,11 +17,14 @@
     </div>
     <label>Status
       <select name="status">
-        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o and o['status'] == s }}>{{ s }}</option>{% endfor %}
+        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o and o['status'] == s }}>{{ s|capitalize }}</option>{% endfor %}
       </select>
     </label>
     <label>Note <textarea name="note" rows="2">{{ o['note'] if o else '' }}</textarea></label>
-    <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
+    <div class="actions">
+      <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
+      <a class="btn" href="{{ url_for('orders') if new else url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>
+    </div>
   </form>
 </div>
 {% endblock %}

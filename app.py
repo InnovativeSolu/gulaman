@@ -265,18 +265,31 @@ def calendar_view():
 @app.route("/orders")
 @login_required
 def orders():
+    """Default: upcoming orders (today onward), soonest first.
+    ?when=past -> older orders, newest first. ?date= one day. ?q= customer/contact search."""
+    today = datetime.date.today().isoformat()
     q = "SELECT * FROM orders WHERE 1=1"
     args = []
-    date = request.args.get("date")
-    status = request.args.get("status")
+    date = request.args.get("date", "").strip()
+    status = request.args.get("status", "")
+    search = request.args.get("q", "").strip()[:100]
+    when = "past" if request.args.get("when") == "past" else "upcoming"
     if date:
         q += " AND order_date = ?"; args.append(date)
+    elif not search:
+        q += " AND order_date >= ?" if when == "upcoming" else " AND order_date < ?"
+        args.append(today)
     if status in STATUSES:
         q += " AND status = ?"; args.append(status)
-    q += " ORDER BY order_date DESC, order_time DESC"
+    if search:
+        q += " AND (customer_name LIKE ? ESCAPE '\\' OR contact LIKE ? ESCAPE '\\')"
+        like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        args += [like, like]
+    desc = (when == "past" and not date) or bool(search)
+    q += " ORDER BY order_date {0}, order_time {0}".format("DESC" if desc else "ASC")
     rows = db().execute(q, args).fetchall()
-    return render_template("orders.html", orders=rows, statuses=STATUSES,
-                           date=date or "", status=status or "")
+    return render_template("orders.html", orders=rows, statuses=STATUSES, date=date,
+                           status=status if status in STATUSES else "", q=search, when=when)
 
 @app.route("/orders/<int:oid>")
 @login_required
@@ -306,7 +319,13 @@ def order_new():
         db().commit()
         flash("Order added.")
         return redirect(url_for("orders"))
-    return render_template("order_form.html", o=None, statuses=STATUSES, new=True)
+    pre = request.args.get("date", "")
+    try:
+        pre = datetime.date.fromisoformat(pre).isoformat()
+    except ValueError:
+        pre = ""
+    return render_template("order_form.html", o={"order_date": pre} if pre else None,
+                           statuses=STATUSES, new=True)
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
 @login_required

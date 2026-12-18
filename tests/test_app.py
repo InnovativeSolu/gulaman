@@ -54,7 +54,7 @@ def test_calendar_counts(app, admin):
     admin.post("/orders/new", data=ORDER)
     t = datetime.date.today()
     r = admin.get(f"/calendar?year={t.year}&month={t.month}")
-    assert r.status_code == 200 and b'class="badge">1<' in r.data
+    assert r.status_code == 200 and b'orders">1</span>' in r.data
 
 
 def test_missing_order_404(admin):
@@ -142,3 +142,33 @@ def test_daily_backup(app, admin, tmp_path):
     con = sqlite3.connect(os.path.join(app.BACKUP_DIR, today))
     assert con.execute("SELECT count(*) FROM orders").fetchone()[0] >= 0
     con.close()
+
+
+# ---------- orders views ----------
+
+def _add(admin, **kw):
+    assert admin.post("/orders/new", data={**ORDER, **kw}).status_code == 302
+
+
+def test_upcoming_past_and_search(app, admin):
+    today = datetime.date.today()
+    _add(admin, customer_name="Future Fe", order_date=(today + datetime.timedelta(days=3)).isoformat())
+    _add(admin, customer_name="Old Olga", order_date=(today - datetime.timedelta(days=3)).isoformat())
+    up = admin.get("/orders").data
+    assert b"Future Fe" in up and b"Old Olga" not in up
+    past = admin.get("/orders?when=past").data
+    assert b"Old Olga" in past and b"Future Fe" not in past
+    found = admin.get("/orders?q=olg").data
+    assert b"Old Olga" in found and b"Future Fe" not in found
+    assert b"Old Olga" not in admin.get("/orders?q=%25").data      # % is literal, not wildcard
+
+
+def test_new_order_prefills_date(admin):
+    assert b'value="2026-01-05"' in admin.get("/orders/new?date=2026-01-05").data
+    assert admin.get("/orders/new?date=junk").status_code == 200
+
+
+def test_detail_keeps_line_breaks_escaped(app, admin):
+    _add(admin, items="1 gallon\n<b>2 cups</b>")
+    r = admin.get(f"/orders/{rows(app)[0]['id']}")
+    assert b"1 gallon\n&lt;b&gt;2 cups&lt;/b&gt;" in r.data
