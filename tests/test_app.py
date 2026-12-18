@@ -74,3 +74,39 @@ def test_calendar_bad_input(admin, qs):
 def test_rejects_bad_order(app, admin, field, value):
     admin.post("/orders/new", data={**ORDER, field: value})
     assert rows(app) == []
+
+
+# ---------- security ----------
+
+def test_refuses_default_or_missing_secrets(app, monkeypatch):
+    import importlib
+    for name, bad in [("GULAMAN_SECRET", ""), ("GULAMAN_SECRET", "change-me-please"),
+                      ("GULAMAN_ADMIN_PW", "admin123"), ("GULAMAN_VIEWER_PW", "short")]:
+        monkeypatch.setenv(name, bad)
+        with pytest.raises(SystemExit):
+            importlib.reload(app)
+        monkeypatch.setenv(name, "x" * 40)
+
+
+def test_login_throttle(app):
+    c = app.app.test_client()
+    for _ in range(5):
+        c.post("/login", data={"username": "admin", "password": "bad"})
+    r = c.post("/login", data={"username": "admin", "password": "admin-pw"})
+    assert r.status_code == 429
+
+
+def test_cross_site_post_blocked(app, admin):
+    from conftest import ORDER
+    r = admin.post("/orders/new", data=ORDER, headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403 and rows(app) == []
+    r = admin.post("/orders/new", data=ORDER, headers={"Origin": "http://localhost"})
+    assert r.status_code == 302
+
+
+def test_cookie_samesite_and_cache(app):
+    c = app.app.test_client()
+    r = c.post("/login", data={"username": "viewer", "password": "viewer-pw"})
+    assert "SameSite=Lax" in r.headers["Set-Cookie"]
+    assert c.get("/orders").headers["Cache-Control"] == "no-store"
+    assert c.get("/static/style.css").headers.get("Cache-Control") != "no-store"

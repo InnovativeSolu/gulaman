@@ -1,28 +1,47 @@
 #!/usr/bin/env python3
 """Gulaman order-booking — internal Flask app (admin + view-only)."""
-import os, sqlite3, calendar, datetime
+import os, sys, sqlite3, calendar, datetime, hmac, math, threading, time
 from functools import wraps
+from urllib.parse import urlparse
 from flask import (Flask, g, render_template, request, redirect, url_for,
                    session, flash, abort)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("GULAMAN_DB", os.path.join(BASE, "gulaman.db"))
 
-# --- CHANGE THESE before handing it to your brother (or set env vars) ---
-ADMIN_PASSWORD = os.environ.get("GULAMAN_ADMIN_PW", "admin123")
-VIEWER_PASSWORD = os.environ.get("GULAMAN_VIEWER_PW", "view123")
+# Secrets come only from the environment (run.sh loads them). No fallbacks:
+# a default key lets anyone forge an admin session.
+def _required(name, min_len):
+    v = os.environ.get(name, "")
+    if len(v) < min_len or v in ("admin123", "view123", "change-me-please"):
+        sys.exit(f"gulaman: set {name} (at least {min_len} characters, not a default). "
+                 "Use ./run.sh, which creates them on first run.")
+    return v
+
+SECRET_KEY = _required("GULAMAN_SECRET", 32)
 USERS = {
-    "admin":  {"pw": ADMIN_PASSWORD,  "role": "admin"},
-    "viewer": {"pw": VIEWER_PASSWORD, "role": "viewer"},
+    "admin":  {"pw": _required("GULAMAN_ADMIN_PW", 8),  "role": "admin"},
+    "viewer": {"pw": _required("GULAMAN_VIEWER_PW", 8), "role": "viewer"},
 }
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("GULAMAN_SECRET", "change-me-please")
+app.secret_key = SECRET_KEY
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
 STATUSES = ["pending", "confirmed", "delivered", "cancelled"]
+
+@app.before_request
+def _same_origin_posts():
+    # CSRF defence on top of SameSite: refuse POSTs sent from another site.
+    if request.method == "POST":
+        origin = request.headers.get("Origin")
+        if origin and urlparse(origin).netloc != request.host:
+            abort(403)
 
 @app.after_request
 def _no_cache(resp):
-    resp.headers["Cache-Control"] = "no-store"
+    # Pages: never cached (back button after logout). Static files may be cached.
+    if not request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-store"
     return resp
 
 # ---------- db ----------
@@ -56,6 +75,8 @@ def init_db():
     )""")
     con.commit(); con.close()
 
+init_db()   # at import, so it also works under waitress / flask run
+
 # ---------- auth ----------
 def login_required(f):
     @wraps(f)
@@ -73,16 +94,33 @@ def admin_required(f):
         return f(*a, **k)
     return w
 
+# Login throttle: 5 failures per IP per 15 minutes.
+MAX_FAILS, WINDOW = 5, 15 * 60
+_fails, _fails_lock = {}, threading.Lock()
+
+def _recent_fails(ip):
+    now = time.monotonic()
+    with _fails_lock:
+        _fails[ip] = [t for t in _fails.get(ip, []) if now - t < WINDOW]
+        return _fails[ip]
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        ip = request.remote_addr or "?"
+        if len(_recent_fails(ip)) >= MAX_FAILS:
+            flash("Too many failed logins. Try again in 15 minutes.")
+            return render_template("login.html"), 429
         u = request.form.get("username", "").strip()
         p = request.form.get("password", "")
         acct = USERS.get(u)
-        if acct and p == acct["pw"]:
+        if acct and hmac.compare_digest(p.encode(), acct["pw"].encode()):
+            session.clear()
             session["user"] = u
             session["role"] = acct["role"]
             return redirect(url_for("calendar_view"))
+        with _fails_lock:
+            _fails.setdefault(ip, []).append(time.monotonic())
         flash("Wrong username or password.")
     return render_template("login.html")
 
@@ -232,5 +270,4 @@ def order_delete(oid):
     return redirect(url_for("orders"))
 
 if __name__ == "__main__":
-    init_db()
     app.run(host="0.0.0.0", port=5000, debug=False)
