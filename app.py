@@ -20,6 +20,11 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("GULAMAN_SECRET", "change-me-please")
 STATUSES = ["pending", "confirmed", "delivered", "cancelled"]
 
+@app.after_request
+def _no_cache(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
 # ---------- db ----------
 def db():
     if "db" not in g:
