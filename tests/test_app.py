@@ -1,4 +1,4 @@
-import datetime
+import datetime, os
 import pytest
 from conftest import ORDER
 
@@ -106,7 +106,7 @@ def test_login_throttle(app):
     c = app.app.test_client()
     for _ in range(5):
         c.post("/login", data={"username": "admin", "password": "bad"})
-    r = c.post("/login", data={"username": "admin", "password": "admin-pw"})
+    r = c.post("/login", data={"username": "admin", "password": "admin-pass-1"})
     assert r.status_code == 429
 
 
@@ -120,7 +120,7 @@ def test_cross_site_post_blocked(app, admin):
 
 def test_cookie_samesite_and_cache(app):
     c = app.app.test_client()
-    r = c.post("/login", data={"username": "viewer", "password": "viewer-pw"})
+    r = c.post("/login", data={"username": "viewer", "password": "viewer-pass-1"})
     assert "SameSite=Lax" in r.headers["Set-Cookie"]
     assert c.get("/orders").headers["Cache-Control"] == "no-store"
     assert c.get("/static/style.css").headers.get("Cache-Control") != "no-store"
@@ -172,3 +172,79 @@ def test_detail_keeps_line_breaks_escaped(app, admin):
     _add(admin, items="1 gallon\n<b>2 cups</b>")
     r = admin.get(f"/orders/{rows(app)[0]['id']}")
     assert b"1 gallon\n&lt;b&gt;2 cups&lt;/b&gt;" in r.data
+
+
+# ---------- remote use (behind tailscale serve) ----------
+
+def test_logout_is_post_only(app, admin):
+    assert admin.get("/logout").status_code == 405
+    admin.post("/logout")
+    assert admin.get("/orders").status_code == 302
+
+
+def test_security_headers(admin):
+    h = admin.get("/orders").headers
+    assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
+    assert h["X-Frame-Options"] == "DENY" and h["X-Content-Type-Options"] == "nosniff"
+
+
+def test_detail_has_no_inline_js(app, admin):
+    _add(admin)
+    html = admin.get(f"/orders/{rows(app)[0]['id']}").data
+    assert b"onsubmit" not in html and b"data-confirm" in html
+
+
+@pytest.fixture
+def proxied(app, monkeypatch):
+    import importlib
+    monkeypatch.setenv("GULAMAN_PROXY", "1")
+    return importlib.reload(app)
+
+
+PROXY_HDRS = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "pc.tail1234.ts.net"}
+
+
+def test_proxy_secure_cookie_and_hsts(proxied):
+    c = proxied.app.test_client()
+    r = c.post("/login", data={"username": "admin", "password": "admin-pass-1"},
+               headers=PROXY_HDRS, base_url="http://127.0.0.1:5000")
+    assert "Secure" in r.headers["Set-Cookie"]
+    assert "Strict-Transport-Security" in r.headers
+
+
+def test_proxy_throttle_uses_forwarded_ip(proxied):
+    c = proxied.app.test_client()
+    bad = {"username": "admin", "password": "wrong"}
+    for _ in range(5):
+        c.post("/login", data=bad, headers={**PROXY_HDRS, "X-Forwarded-For": "100.64.0.9"})
+    ok = {"username": "admin", "password": "admin-pass-1"}
+    assert c.post("/login", data=ok, headers={**PROXY_HDRS, "X-Forwarded-For": "100.64.0.9"}).status_code == 429
+    assert c.post("/login", data=ok, headers={**PROXY_HDRS, "X-Forwarded-For": "100.64.0.7"}).status_code == 302
+
+
+def test_proxy_origin_check(proxied):
+    c = proxied.app.test_client()
+    good = {**PROXY_HDRS, "Origin": "https://pc.tail1234.ts.net"}
+    c.post("/login", data={"username": "admin", "password": "admin-pass-1"}, headers=good)
+    assert c.post("/orders/new", data=ORDER, headers=good).status_code == 302
+    evil = {**PROXY_HDRS, "Origin": "https://evil.example"}
+    assert c.post("/orders/new", data=ORDER, headers=evil).status_code == 403
+    # proxy that rewrites Host to loopback and sends no X-Forwarded-Host: falls back to SameSite
+    loop = {"Origin": "https://pc.tail1234.ts.net"}
+    assert c.post("/orders/new", data=ORDER, headers=loop,
+                  base_url="http://127.0.0.1:5000").status_code == 302
+
+
+# ---------- serve.py config ----------
+
+def test_serve_config_roundtrip(tmp_path, monkeypatch):
+    import serve
+    pw = iter(["a=b c'd\"e$1", "a=b c'd\"e$1", "viewer-pass-1", "viewer-pass-1"])
+    monkeypatch.setattr(serve.getpass, "getpass", lambda prompt="": next(pw))
+    path = tmp_path / "gulaman" / "config.env"
+    serve.setup(str(path))
+    cfg = serve.read_config(str(path))
+    assert cfg["GULAMAN_ADMIN_PW"] == "a=b c'd\"e$1"
+    assert cfg["GULAMAN_VIEWER_PW"] == "viewer-pass-1" and len(cfg["GULAMAN_SECRET"]) == 64
+    if os.name != "nt":
+        assert (path.stat().st_mode & 0o777) == 0o600

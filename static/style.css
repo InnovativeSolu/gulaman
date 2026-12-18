@@ -87,3 +87,6 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
   .list td{border:0;padding:4px 0;display:flex;gap:12px}
   .list td::before{content:attr(data-label);color:var(--muted);min-width:80px;font-size:.8125rem}
 }
+nav form{margin:0}
+button.linklike{background:none;color:var(--ink);padding:10px 8px;min-height:0}
+button.linklike:hover{background:var(--hover);filter:none}

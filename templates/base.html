@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>Gulaman Orders</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
 <header>
@@ -16,7 +17,7 @@
     <a href="{{ url_for('orders') }}">Orders</a>
     {% if session.get('role') == 'admin' %}<a href="{{ url_for('order_new') }}">+ New</a>{% endif %}
     <span class="who">{{ session.get('user') }} ({{ session.get('role') }})</span>
-    <a href="{{ url_for('logout') }}">Logout</a>
+    <form method="post" action="{{ url_for('logout') }}"><button class="linklike" type="submit">Logout</button></form>
   </nav>
   {% endif %}
 </header>

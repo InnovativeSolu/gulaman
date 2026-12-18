@@ -18,7 +18,7 @@
   <div class="actions">
     <a class="btn" href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>
     <form method="post" action="{{ url_for('order_delete', oid=o['id']) }}"
-          onsubmit="return confirm('Delete this order?')">
+          data-confirm="Delete this order? This cannot be undone.">
       <button class="btn danger" type="submit">Delete</button>
     </form>
   </div>

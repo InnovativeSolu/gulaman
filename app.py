@@ -5,43 +5,63 @@ from functools import wraps
 from urllib.parse import urlparse
 from flask import (Flask, g, render_template, request, redirect, url_for,
                    session, flash, abort)
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("GULAMAN_DB", os.path.join(BASE, "gulaman.db"))
 
-# Secrets come only from the environment (run.sh loads them). No fallbacks:
+# Secrets come only from the environment (serve.py loads them from its config file). No fallbacks:
 # a default key lets anyone forge an admin session.
 def _required(name, min_len):
     v = os.environ.get(name, "")
     if len(v) < min_len or v in ("admin123", "view123", "change-me-please"):
         sys.exit(f"gulaman: set {name} (at least {min_len} characters, not a default). "
-                 "Use ./run.sh, which creates them on first run.")
+                 "Run:  python serve.py --setup")
     return v
 
 SECRET_KEY = _required("GULAMAN_SECRET", 32)
 USERS = {
-    "admin":  {"pw": _required("GULAMAN_ADMIN_PW", 8),  "role": "admin"},
-    "viewer": {"pw": _required("GULAMAN_VIEWER_PW", 8), "role": "viewer"},
+    "admin":  {"pw": _required("GULAMAN_ADMIN_PW", 10),  "role": "admin"},
+    "viewer": {"pw": _required("GULAMAN_VIEWER_PW", 10), "role": "viewer"},
 }
+
+# GULAMAN_PROXY=1 (serve.py default): behind `tailscale serve`, which terminates HTTPS and
+# forwards to 127.0.0.1. Trust its X-Forwarded-* headers and mark cookies Secure.
+BEHIND_PROXY = os.environ.get("GULAMAN_PROXY") == "1"
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
-app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SECURE=BEHIND_PROXY)
+if BEHIND_PROXY:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 STATUSES = ["pending", "confirmed", "delivered", "cancelled"]
 
 @app.before_request
 def _same_origin_posts():
     # CSRF defence on top of SameSite: refuse POSTs sent from another site.
     if request.method == "POST":
+        # If a proxy rewrote Host to loopback we can't compare; SameSite=Lax still applies.
         origin = request.headers.get("Origin")
-        if origin and urlparse(origin).netloc != request.host:
+        host_rewritten = BEHIND_PROXY and request.host.rsplit(":", 1)[0] in LOOPBACK
+        if origin and not host_rewritten and urlparse(origin).netloc != request.host:
             abort(403)
 
+CSP = ("default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+       "form-action 'self'; base-uri 'none'; object-src 'none'")
+
 @app.after_request
-def _no_cache(resp):
+def _headers(resp):
     # Pages: never cached (back button after logout). Static files may be cached.
     if not request.path.startswith("/static/"):
         resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    if request.is_secure:
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
     return resp
 
 # ---------- db ----------
@@ -161,7 +181,7 @@ def login():
         flash("Wrong username or password.")
     return render_template("login.html")
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
