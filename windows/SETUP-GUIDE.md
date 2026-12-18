@@ -17,8 +17,9 @@ your own devices can join. Nobody else on the internet can see the app.
    - under **HTTPS Certificates**, click **Enable HTTPS**
 
 ## 3. Install the app
-1. Unzip the `gulaman` zip you were sent into **`C:\Gulaman`**. Don't use Desktop or
-   Documents, which OneDrive may sync.
+1. Right-click the zip you were sent, choose **Extract All…**, change the folder to **`C:\`**
+   (just that), and click **Extract**. You should now have a folder **`C:\Gulaman`**.
+   Don't put it on the Desktop or in Documents, which OneDrive may sync.
 2. Open `C:\Gulaman\windows` and double-click **`setup-windows.bat`**.
    If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
 3. When asked, type two passwords (at least 10 characters each). Nothing shows while you type;
