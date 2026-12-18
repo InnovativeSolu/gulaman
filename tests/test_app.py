@@ -124,3 +124,21 @@ def test_cookie_samesite_and_cache(app):
     assert "SameSite=Lax" in r.headers["Set-Cookie"]
     assert c.get("/orders").headers["Cache-Control"] == "no-store"
     assert c.get("/static/style.css").headers.get("Cache-Control") != "no-store"
+
+
+# ---------- REVIEW.md #11: daily backup ----------
+
+def test_daily_backup(app, admin, tmp_path):
+    import os, sqlite3
+    admin.post("/orders/new", data=ORDER)
+    for i in range(35):                                  # old backups get pruned to 30
+        open(os.path.join(app.BACKUP_DIR, f"gulaman-2000-01-{i:02d}.db"), "w").close()
+    app._backup_day = None
+    admin.get("/orders")
+    files = sorted(os.listdir(app.BACKUP_DIR))
+    assert len(files) == 30
+    today = f"gulaman-{datetime.date.today().isoformat()}.db"
+    assert files[-1] == today
+    con = sqlite3.connect(os.path.join(app.BACKUP_DIR, today))
+    assert con.execute("SELECT count(*) FROM orders").fetchone()[0] >= 0
+    con.close()

@@ -75,6 +75,43 @@ def init_db():
     )""")
     con.commit(); con.close()
 
+# ---------- backups ----------
+# First request each day copies the DB (sqlite backup API, safe while in use)
+# to ~/Backups/gulaman/gulaman-YYYY-MM-DD.db; the newest KEEP_BACKUPS are kept.
+BACKUP_DIR = os.environ.get("GULAMAN_BACKUP_DIR",
+                            os.path.join(os.path.expanduser("~"), "Backups", "gulaman"))
+KEEP_BACKUPS = 30
+_backup_day, _backup_lock = None, threading.Lock()
+
+def daily_backup():
+    global _backup_day
+    today = datetime.date.today().isoformat()
+    if _backup_day == today:
+        return
+    with _backup_lock:
+        if _backup_day == today:
+            return
+        try:
+            os.makedirs(BACKUP_DIR, exist_ok=True)
+            dest = os.path.join(BACKUP_DIR, f"gulaman-{today}.db")
+            if not os.path.exists(dest):
+                src, out = sqlite3.connect(DB), sqlite3.connect(dest + ".tmp")
+                with out:
+                    src.backup(out)
+                src.close(); out.close()
+                os.replace(dest + ".tmp", dest)
+            old = sorted(n for n in os.listdir(BACKUP_DIR)
+                         if n.startswith("gulaman-") and n.endswith(".db"))
+            for n in old[:-KEEP_BACKUPS]:
+                os.remove(os.path.join(BACKUP_DIR, n))
+            _backup_day = today
+        except Exception:
+            app.logger.exception("gulaman: daily backup to %s FAILED", BACKUP_DIR)
+
+@app.before_request
+def _backup_once_a_day():
+    daily_backup()
+
 init_db()   # at import, so it also works under waitress / flask run
 
 # ---------- auth ----------

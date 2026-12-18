@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def app(tmp_path, monkeypatch):
     """Fresh app module on a throwaway DB — never touches gulaman.db."""
     monkeypatch.setenv("GULAMAN_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("GULAMAN_BACKUP_DIR", str(tmp_path / "backups"))
     monkeypatch.setenv("GULAMAN_SECRET", "t" * 40)
     monkeypatch.setenv("GULAMAN_ADMIN_PW", "admin-pw")
     monkeypatch.setenv("GULAMAN_VIEWER_PW", "viewer-pw")
