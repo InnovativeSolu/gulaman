@@ -4,6 +4,20 @@ Flask + SQLite order-booking app: admin (CRUD) and viewer (read-only), calendar 
 Code is small, readable, SQL is parameterised, Jinja autoescapes. Issues below, worst first.
 Items marked "tested" were reproduced with Flask's test client on a copy of the DB.
 
+## Status — 2026-12-18 (branch `tests-and-reqs`)
+All items below are **fixed**, each covered by `tests/` (30 tests, temp DB):
+#1–2 secrets required, no defaults (`run.sh` creates `~/.config/gulaman/env`, mode 600) ·
+#4 calendar clamp · #5 server-side validation (real date within −5/+2 years, time, status,
+0 ≤ amounts ≤ 10M, finite, down payment ≤ total + fee, length caps) · #6 `init_db()` at import ·
+#7 SameSite=Lax + same-origin check on POSTs · #8 `hmac.compare_digest` + 5 failed logins per
+IP per 15 min · #9 static files cacheable · #10 404 on missing delete · #11 daily backup to
+`~/Backups/gulaman/` (keeps 30) · served by waitress, not the Flask dev server.
+Second-pass UX fixes: line breaks kept in details/notes, phone card layout for the order list,
+upcoming-first list with Past tab, customer/contact search, Today button, "+ New order this day"
+prefill, AA contrast (checked), focus rings, 44px tap targets, dark mode.
+Still open: #3 plain HTTP (LAN only — fine on trusted Wi-Fi); logout is GET (harmless with
+SameSite); no `next=` redirect after login; no audit log of who changed what.
+
 ## Must fix before anyone else uses it
 1. **Default secret key = anyone can be admin** (app.py:20). `GULAMAN_SECRET` is not set, so the
    key is `change-me-please`. Flask sessions are signed cookies; with a known key anyone can forge
