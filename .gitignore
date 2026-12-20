@@ -3,3 +3,8 @@ gulaman.db
 __pycache__/
 *.pyc
 .pytest_cache/
+.env
+.env.*
+.vercel/
+
+!.env.example

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Gulaman order-booking — internal Flask app (admin + view-only)."""
-import os, sys, sqlite3, calendar, datetime, hmac, math, threading, time
+import os, sys, calendar, datetime, hmac, math
+from zoneinfo import ZoneInfo
+import psycopg
+from psycopg.rows import dict_row
 from functools import wraps
 from urllib.parse import urlparse
 from flask import (Flask, g, render_template, request, redirect, url_for,
@@ -8,15 +11,27 @@ from flask import (Flask, g, render_template, request, redirect, url_for,
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB = os.environ.get("GULAMAN_DB", os.path.join(BASE, "gulaman.db"))
+# Business day follows the shop's clock, not the server's (Vercel runs on UTC).
+TZ = ZoneInfo(os.environ.get("GULAMAN_TZ", "Asia/Manila"))
 
-# Secrets come only from the environment (serve.py loads them from its config file). No fallbacks:
+def local_now():
+    return datetime.datetime.now(TZ)
+
+def local_today():
+    return local_now().date()
+
+# Postgres (Neon in production). Use Neon's *pooled* connection string on Vercel.
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+if not DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    sys.exit("gulaman: set DATABASE_URL to a postgresql:// connection string.")
+
+# Secrets come only from the environment (Vercel project settings, or .env.local via run.sh). No fallbacks:
 # a default key lets anyone forge an admin session.
 def _required(name, min_len):
     v = os.environ.get(name, "")
     if len(v) < min_len or v in ("admin123", "view123", "change-me-please"):
         sys.exit(f"gulaman: set {name} (at least {min_len} characters, not a default). "
-                 "Run:  python serve.py --setup")
+                 "Set it in Vercel > Settings > Environment Variables (or .env.local).")
     return v
 
 SECRET_KEY = _required("GULAMAN_SECRET", 32)
@@ -25,11 +40,12 @@ USERS = {
     "viewer": {"pw": _required("GULAMAN_VIEWER_PW", 10), "role": "viewer"},
 }
 
-# GULAMAN_PROXY=1 (serve.py default): behind `tailscale serve`, which terminates HTTPS and
-# forwards to 127.0.0.1. Trust its X-Forwarded-* headers and mark cookies Secure.
-BEHIND_PROXY = os.environ.get("GULAMAN_PROXY") == "1"
+# On Vercel (VERCEL=1, set by the platform) HTTPS ends at Vercel's edge, which overwrites
+# X-Forwarded-For/-Proto, so trusting one proxy hop is safe. Cookies become Secure.
+BEHIND_PROXY = os.environ.get("VERCEL") == "1" or os.environ.get("GULAMAN_PROXY") == "1"
 
-app = Flask(__name__)
+# Static files live in public/static so Vercel can serve them from its CDN.
+app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 app.secret_key = SECRET_KEY
 app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SECURE=BEHIND_PROXY)
@@ -65,74 +81,52 @@ def _headers(resp):
     return resp
 
 # ---------- db ----------
+def connect():
+    # prepare_threshold=None: Neon's pooler (PgBouncer, transaction mode) can't keep
+    # prepared statements between transactions.
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None,
+                           connect_timeout=10)
+
 def db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB)
-        g.db.row_factory = sqlite3.Row
+        g.db = connect()
     return g.db
 
 @app.teardown_appcontext
 def close_db(exc):
     d = g.pop("db", None)
     if d is not None:
-        d.close()
+        d.close()   # uncommitted work is rolled back
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders (
+    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_name TEXT NOT NULL,
+    contact       TEXT,
+    order_date    TEXT NOT NULL,          -- ISO YYYY-MM-DD (calendar matches on prefix)
+    order_time    TEXT,
+    items         TEXT NOT NULL,
+    total         NUMERIC(12,2) DEFAULT 0,
+    delivery_fee  NUMERIC(12,2) DEFAULT 0,
+    down_payment  NUMERIC(12,2) DEFAULT 0,
+    note          TEXT,
+    status        TEXT DEFAULT 'pending',
+    created_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS orders_date_idx ON orders (order_date);
+CREATE TABLE IF NOT EXISTS login_failures (
+    ip       TEXT NOT NULL,
+    username TEXT NOT NULL,
+    at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS login_failures_at_idx ON login_failures (at);
+"""
 
 def init_db():
-    con = sqlite3.connect(DB)
-    con.execute("""CREATE TABLE IF NOT EXISTS orders (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        customer_name TEXT NOT NULL,
-        contact TEXT,
-        order_date TEXT NOT NULL,
-        order_time TEXT,
-        items TEXT NOT NULL,
-        total REAL DEFAULT 0,
-        delivery_fee REAL DEFAULT 0,
-        down_payment REAL DEFAULT 0,
-        note TEXT,
-        status TEXT DEFAULT 'pending',
-        created_at TEXT
-    )""")
-    con.commit(); con.close()
+    with connect() as con:          # commits on success
+        con.execute(SCHEMA)
 
-# ---------- backups ----------
-# First request each day copies the DB (sqlite backup API, safe while in use)
-# to ~/Backups/gulaman/gulaman-YYYY-MM-DD.db; the newest KEEP_BACKUPS are kept.
-BACKUP_DIR = os.environ.get("GULAMAN_BACKUP_DIR",
-                            os.path.join(os.path.expanduser("~"), "Backups", "gulaman"))
-KEEP_BACKUPS = 30
-_backup_day, _backup_lock = None, threading.Lock()
-
-def daily_backup():
-    global _backup_day
-    today = datetime.date.today().isoformat()
-    if _backup_day == today:
-        return
-    with _backup_lock:
-        if _backup_day == today:
-            return
-        try:
-            os.makedirs(BACKUP_DIR, exist_ok=True)
-            dest = os.path.join(BACKUP_DIR, f"gulaman-{today}.db")
-            if not os.path.exists(dest):
-                src, out = sqlite3.connect(DB), sqlite3.connect(dest + ".tmp")
-                with out:
-                    src.backup(out)
-                src.close(); out.close()
-                os.replace(dest + ".tmp", dest)
-            old = sorted(n for n in os.listdir(BACKUP_DIR)
-                         if n.startswith("gulaman-") and n.endswith(".db"))
-            for n in old[:-KEEP_BACKUPS]:
-                os.remove(os.path.join(BACKUP_DIR, n))
-            _backup_day = today
-        except Exception:
-            app.logger.exception("gulaman: daily backup to %s FAILED", BACKUP_DIR)
-
-@app.before_request
-def _backup_once_a_day():
-    daily_backup()
-
-init_db()   # at import, so it also works under waitress / flask run
+init_db()   # once per cold start; CREATE ... IF NOT EXISTS is cheap
 
 # ---------- auth ----------
 def login_required(f):
@@ -151,24 +145,33 @@ def admin_required(f):
         return f(*a, **k)
     return w
 
-# Login throttle: 5 failures per IP per 15 minutes.
-MAX_FAILS, WINDOW = 5, 15 * 60
-_fails, _fails_lock = {}, threading.Lock()
+# Login throttle, stored in the DB because serverless instances share no memory:
+# 5 failures per IP, and 30 per username from all IPs (slows distributed guessing;
+# under such an attack the real user is locked out too, for at most 15 minutes).
+MAX_FAILS_IP, MAX_FAILS_USER, WINDOW_MIN = 5, 30, 15
 
-def _recent_fails(ip):
-    now = time.monotonic()
-    with _fails_lock:
-        _fails[ip] = [t for t in _fails.get(ip, []) if now - t < WINDOW]
-        return _fails[ip]
+def _too_many_fails(ip, username):
+    r = db().execute(
+        "SELECT count(*) FILTER (WHERE ip = %s) AS by_ip, "
+        "       count(*) FILTER (WHERE username = %s) AS by_user "
+        "FROM login_failures WHERE at > now() - make_interval(mins => %s)",
+        (ip, username, WINDOW_MIN)).fetchone()
+    return r["by_ip"] >= MAX_FAILS_IP or r["by_user"] >= MAX_FAILS_USER
+
+def _record_fail(ip, username):
+    con = db()
+    con.execute("INSERT INTO login_failures (ip, username) VALUES (%s, %s)", (ip, username[:50]))
+    con.execute("DELETE FROM login_failures WHERE at < now() - interval '1 day'")
+    con.commit()
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
         ip = request.remote_addr or "?"
-        if len(_recent_fails(ip)) >= MAX_FAILS:
+        u = request.form.get("username", "").strip()
+        if _too_many_fails(ip, u):
             flash("Too many failed logins. Try again in 15 minutes.")
             return render_template("login.html"), 429
-        u = request.form.get("username", "").strip()
         p = request.form.get("password", "")
         acct = USERS.get(u)
         if acct and hmac.compare_digest(p.encode(), acct["pw"].encode()):
@@ -176,8 +179,7 @@ def login():
             session["user"] = u
             session["role"] = acct["role"]
             return redirect(url_for("calendar_view"))
-        with _fails_lock:
-            _fails.setdefault(ip, []).append(time.monotonic())
+        _record_fail(ip, u)
         flash("Wrong username or password.")
     return render_template("login.html")
 
@@ -215,7 +217,7 @@ def form_order():
         if len(d[k]) > n:
             errors.append(f"{k.replace('_', ' ').capitalize()} is too long (max {n} characters).")
     if d["order_date"]:
-        this_year = datetime.date.today().year
+        this_year = local_today().year
         try:
             day = datetime.date.fromisoformat(d["order_date"])
             if not (this_year - 5 <= day.year <= this_year + 2):
@@ -255,7 +257,7 @@ def home():
 @app.route("/calendar")
 @login_required
 def calendar_view():
-    today = datetime.date.today()
+    today = local_today()
     try:
         year = int(request.args.get("year", today.year))
         month = int(request.args.get("month", today.month))
@@ -266,7 +268,7 @@ def calendar_view():
     weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
     prefix = f"{year:04d}-{month:02d}-"
     rows = db().execute(
-        "SELECT order_date, COUNT(*) c FROM orders WHERE order_date LIKE ? GROUP BY order_date",
+        "SELECT order_date, COUNT(*) c FROM orders WHERE order_date LIKE %s GROUP BY order_date",
         (prefix + "%",)).fetchall()
     counts = {}
     for r in rows:
@@ -287,7 +289,7 @@ def calendar_view():
 def orders():
     """Default: upcoming orders (today onward), soonest first.
     ?when=past -> older orders, newest first. ?date= one day. ?q= customer/contact search."""
-    today = datetime.date.today().isoformat()
+    today = local_today().isoformat()
     q = "SELECT * FROM orders WHERE 1=1"
     args = []
     date = request.args.get("date", "").strip()
@@ -295,14 +297,14 @@ def orders():
     search = request.args.get("q", "").strip()[:100]
     when = "past" if request.args.get("when") == "past" else "upcoming"
     if date:
-        q += " AND order_date = ?"; args.append(date)
+        q += " AND order_date = %s"; args.append(date)
     elif not search:
-        q += " AND order_date >= ?" if when == "upcoming" else " AND order_date < ?"
+        q += " AND order_date >= %s" if when == "upcoming" else " AND order_date < %s"
         args.append(today)
     if status in STATUSES:
-        q += " AND status = ?"; args.append(status)
+        q += " AND status = %s"; args.append(status)
     if search:
-        q += " AND (customer_name LIKE ? ESCAPE '\\' OR contact LIKE ? ESCAPE '\\')"
+        q += " AND (customer_name ILIKE %s ESCAPE '\\' OR contact ILIKE %s ESCAPE '\\')"
         like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         args += [like, like]
     desc = (when == "past" and not date) or bool(search)
@@ -314,7 +316,7 @@ def orders():
 @app.route("/orders/<int:oid>")
 @login_required
 def order_detail(oid):
-    o = db().execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+    o = db().execute("SELECT * FROM orders WHERE id=%s", (oid,)).fetchone()
     if not o:
         abort(404)
     return render_template("order_detail.html", o=o)
@@ -332,10 +334,10 @@ def order_new():
         db().execute("""INSERT INTO orders
             (customer_name,contact,order_date,order_time,items,total,delivery_fee,
              down_payment,note,status,created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
              d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
-             datetime.datetime.now().isoformat(timespec="minutes")))
+             local_now().strftime("%Y-%m-%dT%H:%M")))
         db().commit()
         flash("Order added.")
         return redirect(url_for("orders"))
@@ -351,7 +353,7 @@ def order_new():
 @login_required
 @admin_required
 def order_edit(oid):
-    o = db().execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+    o = db().execute("SELECT * FROM orders WHERE id=%s", (oid,)).fetchone()
     if not o:
         abort(404)
     if request.method == "POST":
@@ -360,8 +362,8 @@ def order_edit(oid):
             for e in errors:
                 flash(e)
             return render_template("order_form.html", o=d, statuses=STATUSES, new=False), 400
-        db().execute("""UPDATE orders SET customer_name=?,contact=?,order_date=?,order_time=?,
-            items=?,total=?,delivery_fee=?,down_payment=?,note=?,status=? WHERE id=?""",
+        db().execute("""UPDATE orders SET customer_name=%s,contact=%s,order_date=%s,order_time=%s,
+            items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
             (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
              d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
         db().commit()
@@ -373,11 +375,11 @@ def order_edit(oid):
 @login_required
 @admin_required
 def order_delete(oid):
-    if db().execute("DELETE FROM orders WHERE id=?", (oid,)).rowcount == 0:
+    if db().execute("DELETE FROM orders WHERE id=%s", (oid,)).rowcount == 0:
         abort(404)
     db().commit()
     flash("Order deleted.")
     return redirect(url_for("orders"))
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    app.run(host="127.0.0.1", port=5000, debug=False)   # local dev only

@@ -4,6 +4,12 @@ Flask + SQLite order-booking app: admin (CRUD) and viewer (read-only), calendar 
 Code is small, readable, SQL is parameterised, Jinja autoescapes. Issues below, worst first.
 Items marked "tested" were reproduced with Flask's test client on a copy of the DB.
 
+## Update — 2026-12-21: moved to Vercel + Neon Postgres
+See `~/sweng/decisions/0001-gulaman-hosting-vercel-neon.md` and `DEPLOY.md`. The Windows/Tailscale
+setup below is superseded: login throttle now lives in Postgres (5/IP + 30/username per 15 min),
+backups are `backup.py` exports (JSON) from tofu's laptop, business day = Asia/Manila.
+Now public on the internet. Open: no 2FA, no audit log, backups depend on running `backup.py`.
+
 ## Status — 2026-12-18 (branch `tests-and-reqs`)
 All items below are **fixed**, each covered by `tests/` (37 tests, temp DB):
 #1–2 secrets required, no defaults, passwords ≥10 chars (`serve.py --setup` writes

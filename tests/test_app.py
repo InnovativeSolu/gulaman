@@ -4,12 +4,8 @@ from conftest import ORDER
 
 
 def rows(app):
-    import sqlite3
-    con = sqlite3.connect(app.DB)
-    con.row_factory = sqlite3.Row
-    r = con.execute("SELECT * FROM orders").fetchall()
-    con.close()
-    return r
+    with app.connect() as con:
+        return con.execute("SELECT * FROM orders ORDER BY id").fetchall()
 
 
 # ---------- current behaviour that must keep working ----------
@@ -95,11 +91,26 @@ def test_delete_missing_is_404(admin):
 def test_refuses_default_or_missing_secrets(app, monkeypatch):
     import importlib
     for name, bad in [("GULAMAN_SECRET", ""), ("GULAMAN_SECRET", "change-me-please"),
-                      ("GULAMAN_ADMIN_PW", "admin123"), ("GULAMAN_VIEWER_PW", "short")]:
+                      ("GULAMAN_ADMIN_PW", "admin123"), ("GULAMAN_VIEWER_PW", "short"),
+                      ("DATABASE_URL", ""), ("DATABASE_URL", "sqlite:///x.db")]:
+        good = os.environ[name]
         monkeypatch.setenv(name, bad)
         with pytest.raises(SystemExit):
             importlib.reload(app)
-        monkeypatch.setenv(name, "x" * 40)
+        monkeypatch.setenv(name, good)
+    importlib.reload(app)
+
+
+def test_login_throttle_per_username(app):
+    """30 failures for one username from many IPs lock that username, not others."""
+    c = app.app.test_client()
+    for i in range(30):
+        c.post("/login", data={"username": "admin", "password": "bad"},
+               environ_overrides={"REMOTE_ADDR": f"10.0.0.{i}"})
+    ok = {"username": "admin", "password": "admin-pass-1"}
+    assert c.post("/login", data=ok, environ_overrides={"REMOTE_ADDR": "10.9.9.9"}).status_code == 429
+    v = {"username": "viewer", "password": "viewer-pass-1"}
+    assert c.post("/login", data=v, environ_overrides={"REMOTE_ADDR": "10.9.9.9"}).status_code == 302
 
 
 def test_login_throttle(app):
@@ -123,25 +134,56 @@ def test_cookie_samesite_and_cache(app):
     r = c.post("/login", data={"username": "viewer", "password": "viewer-pass-1"})
     assert "SameSite=Lax" in r.headers["Set-Cookie"]
     assert c.get("/orders").headers["Cache-Control"] == "no-store"
-    assert c.get("/static/style.css").headers.get("Cache-Control") != "no-store"
+    r = c.get("/static/style.css")
+    assert r.status_code == 200 and b"--accent" in r.data and r.headers.get("Cache-Control") != "no-store"
 
 
-# ---------- REVIEW.md #11: daily backup ----------
+# ---------- backup.py ----------
 
-def test_daily_backup(app, admin, tmp_path):
-    import os, sqlite3
-    admin.post("/orders/new", data=ORDER)
-    for i in range(35):                                  # old backups get pruned to 30
-        open(os.path.join(app.BACKUP_DIR, f"gulaman-2000-01-{i:02d}.db"), "w").close()
-    app._backup_day = None
-    admin.get("/orders")
-    files = sorted(os.listdir(app.BACKUP_DIR))
-    assert len(files) == 30
-    today = f"gulaman-{datetime.date.today().isoformat()}.db"
-    assert files[-1] == today
-    con = sqlite3.connect(os.path.join(app.BACKUP_DIR, today))
-    assert con.execute("SELECT count(*) FROM orders").fetchone()[0] >= 0
-    con.close()
+def test_backup_export_restore_and_sqlite_import(app, admin, tmp_path, monkeypatch):
+    import json, sqlite3, backup
+    _add(admin, customer_name="Ana", items="1 gallon\nñ")
+    _add(admin, customer_name="Ben", total="99.95", down_payment="0")
+    path = backup.export(str(tmp_path))
+    data = json.load(open(path, encoding="utf-8"))
+    assert [o["customer_name"] for o in data["orders"]] == ["Ana", "Ben"]
+    with pytest.raises(SystemExit):                       # refuses to load on top of data
+        backup.load(data["orders"], path)
+    with app.connect() as con:
+        con.execute("TRUNCATE orders RESTART IDENTITY")
+    backup.load(data["orders"], path)
+    assert [str(o["total"]) for o in rows(app)] == ["600.00", "99.95"]
+    _add(admin, customer_name="Cy")                       # new ids continue after restored ones
+    assert rows(app)[-1]["id"] == 3
+    # old SQLite version -> Postgres
+    with app.connect() as con:
+        con.execute("TRUNCATE orders RESTART IDENTITY")
+    db = tmp_path / "old.db"
+    s = sqlite3.connect(db)
+    s.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_name, contact, order_date, "
+              "order_time, items, total, delivery_fee, down_payment, note, status, created_at)")
+    s.execute("INSERT INTO orders VALUES (7,'Old','', '2026-12-19','', 'x', 10.5, 0, 0, '', "
+              "'pending', '2026-12-19T10:00')")
+    s.commit(); s.close()
+    backup.load([dict(r) for r in _sqlite_rows(db)], str(db))
+    assert rows(app)[0]["id"] == 7 and rows(app)[0]["customer_name"] == "Old"
+
+
+def _sqlite_rows(path):
+    import sqlite3
+    con = sqlite3.connect(path); con.row_factory = sqlite3.Row
+    r = con.execute("SELECT * FROM orders").fetchall(); con.close()
+    return r
+
+
+def test_vercel_env_enables_proxy_mode(app, monkeypatch):
+    import importlib
+    monkeypatch.setenv("VERCEL", "1")
+    assert importlib.reload(app).BEHIND_PROXY is True
+
+
+def test_business_day_is_manila(app):
+    assert str(app.TZ) == "Asia/Manila"
 
 
 # ---------- orders views ----------
@@ -233,18 +275,3 @@ def test_proxy_origin_check(proxied):
     loop = {"Origin": "https://pc.tail1234.ts.net"}
     assert c.post("/orders/new", data=ORDER, headers=loop,
                   base_url="http://127.0.0.1:5000").status_code == 302
-
-
-# ---------- serve.py config ----------
-
-def test_serve_config_roundtrip(tmp_path, monkeypatch):
-    import serve
-    pw = iter(["a=b c'd\"e$1", "a=b c'd\"e$1", "viewer-pass-1", "viewer-pass-1"])
-    monkeypatch.setattr(serve.getpass, "getpass", lambda prompt="": next(pw))
-    path = tmp_path / "gulaman" / "config.env"
-    serve.setup(str(path))
-    cfg = serve.read_config(str(path))
-    assert cfg["GULAMAN_ADMIN_PW"] == "a=b c'd\"e$1"
-    assert cfg["GULAMAN_VIEWER_PW"] == "viewer-pass-1" and len(cfg["GULAMAN_SECRET"]) == 64
-    if os.name != "nt":
-        assert (path.stat().st_mode & 0o777) == 0o600

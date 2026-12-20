@@ -1,0 +1,57 @@
+# Deploying Gulaman Orders (Vercel + Neon)
+
+You run these steps once, from your laptop. Your brother only needs the final link and his password.
+
+## 1. Database: Neon (free Postgres)
+1. Sign up at https://neon.com and create a project. Pick the region **closest to the
+   Philippines** (Singapore, `aws-ap-southeast-1`, if offered).
+2. On the project dashboard, click **Connect** and copy the connection string with
+   **Connection pooling** turned on (the host contains `-pooler`). It looks like
+   `postgresql://USER:PASSWORD@ep-xxx-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
+   Treat it like a password.
+
+## 2. Try it locally against Neon
+```
+cd ~/sweng/gulaman
+cp .env.example .env.local        # fill in DATABASE_URL + the three GULAMAN_* values
+chmod 600 .env.local
+./run.sh                          # http://127.0.0.1:5000. Tables are created on first start
+```
+Generate the secret with `python3 -c 'import secrets; print(secrets.token_hex(32))'`.
+If your brother already has orders in the old Windows version (`%APPDATA%\gulaman\gulaman.db`),
+get that file from him and import it **before** anyone adds new orders:
+```
+set -a; source .env.local; set +a
+.venv/bin/python backup.py --from-sqlite /path/to/gulaman.db
+```
+
+## 3. Deploy to Vercel
+```
+npx vercel login                  # sign in (GitHub/Google/email)
+npx vercel link                   # create the project. Accept the detected settings
+npx vercel env add DATABASE_URL production        # paste each value when asked
+npx vercel env add GULAMAN_SECRET production
+npx vercel env add GULAMAN_ADMIN_PW production
+npx vercel env add GULAMAN_VIEWER_PW production
+npx vercel --prod                 # prints the live https://….vercel.app address
+```
+Then in the Vercel dashboard: **Project → Settings → Functions → Function Region**: choose
+**Singapore (sin1)** to sit next to the Neon database, and redeploy (`npx vercel --prod`).
+(Not verified that Hobby allows changing this. If the option isn't there, it still works, just slower.)
+
+## 4. Check it, then hand it over
+On your phone (mobile data): open the address, log in as admin, add/edit/delete a test order,
+log out, log in as viewer. Then delete the test orders and send your brother:
+- the address (he can "Add to Home Screen")
+- the admin password, sent separately from the link (e.g. tell him on a call)
+
+## Day to day
+- **Backups** (weekly is sensible): `set -a; source .env.local; set +a; .venv/bin/python backup.py`
+  → `~/Backups/gulaman/gulaman-DATE_TIME.json` (keeps the last 30).
+  Restore into an empty database: `.venv/bin/python backup.py --restore FILE.json`.
+- **Update the app**: commit, run the tests, `npx vercel --prod`.
+- **Undo a bad deploy**: Vercel dashboard → Deployments → previous one → *Instant Rollback*
+  (or `npx vercel rollback`).
+- **Change a password**: `npx vercel env rm GULAMAN_ADMIN_PW production`, `env add` again,
+  then `npx vercel --prod`. Changing `GULAMAN_SECRET` logs everyone out.
+- First load after a quiet period can take a few seconds (both services sleep when idle).

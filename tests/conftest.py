@@ -1,21 +1,44 @@
-import datetime, importlib, os, sys
+"""Tests run against a throwaway local Postgres (initdb + pg_ctl), never Neon.
+Set TEST_DATABASE_URL to use an existing empty test database instead."""
+import datetime, importlib, os, shutil, subprocess, sys, tempfile
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+@pytest.fixture(scope="session")
+def pg_url():
+    if os.environ.get("TEST_DATABASE_URL"):
+        yield os.environ["TEST_DATABASE_URL"]
+        return
+    if not shutil.which("initdb"):
+        pytest.skip("Postgres binaries (initdb, pg_ctl) not installed")
+    d = tempfile.mkdtemp(prefix="gulaman-pg-")
+    data, port = os.path.join(d, "data"), "54329"
+    run = lambda *a: subprocess.run(a, check=True, capture_output=True)
+    run("initdb", "-D", data, "-U", "test", "--auth=trust", "-E", "UTF8")
+    run("pg_ctl", "-D", data, "-w", "-l", os.path.join(d, "log"), "-o",
+        f"-k {d} -p {port} -c listen_addresses=''", "start")
+    try:
+        yield f"postgresql://test@/postgres?host={d}&port={port}"
+    finally:
+        run("pg_ctl", "-D", data, "-m", "immediate", "stop")
+        shutil.rmtree(d, ignore_errors=True)
+
+
 @pytest.fixture
-def app(tmp_path, monkeypatch):
-    """Fresh app module on a throwaway DB — never touches gulaman.db."""
-    monkeypatch.setenv("GULAMAN_DB", str(tmp_path / "test.db"))
-    monkeypatch.delenv("GULAMAN_PROXY", raising=False)
-    monkeypatch.setenv("GULAMAN_BACKUP_DIR", str(tmp_path / "backups"))
+def app(pg_url, monkeypatch):
+    """Fresh app module on an emptied test database."""
+    monkeypatch.setenv("DATABASE_URL", pg_url)
     monkeypatch.setenv("GULAMAN_SECRET", "t" * 40)
     monkeypatch.setenv("GULAMAN_ADMIN_PW", "admin-pass-1")
     monkeypatch.setenv("GULAMAN_VIEWER_PW", "viewer-pass-1")
+    for k in ("GULAMAN_PROXY", "VERCEL", "GULAMAN_TZ"):
+        monkeypatch.delenv(k, raising=False)
     import app as mod
-    mod = importlib.reload(mod)
-    mod.init_db()
+    mod = importlib.reload(mod)            # runs init_db()
+    with mod.connect() as con:
+        con.execute("TRUNCATE orders, login_failures RESTART IDENTITY")
     mod.app.config["TESTING"] = True
     return mod
 
