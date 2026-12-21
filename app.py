@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS orders_date_idx ON orders (order_date);
 CREATE TABLE IF NOT EXISTS login_failures (
+    id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ip       TEXT NOT NULL,
     username TEXT NOT NULL,
     at       TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -150,17 +151,27 @@ def admin_required(f):
 # under such an attack the real user is locked out too, for at most 15 minutes).
 MAX_FAILS_IP, MAX_FAILS_USER, WINDOW_MIN = 5, 30, 15
 
-def _too_many_fails(ip, username):
-    r = db().execute(
+def _begin_attempt(ip, username):
+    """Record this attempt *before* counting, so parallel requests see each other.
+    Committed rows are visible to every later count, so at most MAX_FAILS_IP of any
+    burst get through. Returns (attempt id, allowed)."""
+    con = db()
+    aid = con.execute("INSERT INTO login_failures (ip, username) VALUES (%s, %s) RETURNING id",
+                      (ip, username)).fetchone()["id"]
+    con.commit()
+    r = con.execute(
         "SELECT count(*) FILTER (WHERE ip = %s) AS by_ip, "
         "       count(*) FILTER (WHERE username = %s) AS by_user "
         "FROM login_failures WHERE at > now() - make_interval(mins => %s)",
         (ip, username, WINDOW_MIN)).fetchone()
-    return r["by_ip"] >= MAX_FAILS_IP or r["by_user"] >= MAX_FAILS_USER
+    return aid, r["by_ip"] <= MAX_FAILS_IP and r["by_user"] <= MAX_FAILS_USER
 
-def _record_fail(ip, username):
+def _end_attempt(aid, failed):
+    """A failed attempt keeps its row; a success or a blocked request removes it
+    (blocked ones would otherwise let a flood grow the table and extend the lockout)."""
     con = db()
-    con.execute("INSERT INTO login_failures (ip, username) VALUES (%s, %s)", (ip, username[:50]))
+    if not failed:
+        con.execute("DELETE FROM login_failures WHERE id = %s", (aid,))
     con.execute("DELETE FROM login_failures WHERE at < now() - interval '1 day'")
     con.commit()
 
@@ -168,18 +179,21 @@ def _record_fail(ip, username):
 def login():
     if request.method == "POST":
         ip = request.remote_addr or "?"
-        u = request.form.get("username", "").strip()
-        if _too_many_fails(ip, u):
+        u = request.form.get("username", "").strip()[:50]
+        aid, allowed = _begin_attempt(ip, u)
+        if not allowed:
+            _end_attempt(aid, failed=False)
             flash("Too many failed logins. Try again in 15 minutes.")
             return render_template("login.html"), 429
         p = request.form.get("password", "")
         acct = USERS.get(u)
         if acct and hmac.compare_digest(p.encode(), acct["pw"].encode()):
+            _end_attempt(aid, failed=False)
             session.clear()
             session["user"] = u
             session["role"] = acct["role"]
             return redirect(url_for("calendar_view"))
-        _record_fail(ip, u)
+        _end_attempt(aid, failed=True)
         flash("Wrong username or password.")
     return render_template("login.html")
 

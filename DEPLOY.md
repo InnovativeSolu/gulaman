@@ -13,7 +13,7 @@ You run these steps once, from your laptop. Your brother only needs the final li
 ## 2. Try it locally against Neon
 ```
 cd ~/sweng/gulaman
-cp .env.example .env.local        # fill in DATABASE_URL + the three GULAMAN_* values
+cp .env.example .env.local        # fill in DATABASE_URL + the three GULAMAN_* values, INSIDE the '' quotes
 chmod 600 .env.local
 ./run.sh                          # http://127.0.0.1:5000. Tables are created on first start
 ```

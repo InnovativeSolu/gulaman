@@ -121,6 +121,37 @@ def test_login_throttle(app):
     assert r.status_code == 429
 
 
+def test_login_throttle_holds_under_parallel_requests(app):
+    """Simultaneous guesses (separate serverless instances) must not all slip past the limit."""
+    import threading
+    barrier, codes = threading.Barrier(20), []
+
+    def guess():
+        c = app.app.test_client()
+        barrier.wait()
+        codes.append(c.post("/login", data={"username": "admin", "password": "bad"}).status_code)
+
+    ts = [threading.Thread(target=guess) for _ in range(20)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert codes.count(200) <= 5      # at most 5 passwords actually checked
+    assert codes.count(429) >= 15
+
+
+def test_login_throttle_long_username(app):
+    """Usernames are stored truncated; the per-username count must still match them."""
+    c = app.app.test_client()
+    long = "x" * 80
+    for i in range(30):
+        c.post("/login", data={"username": long, "password": "bad"},
+               environ_overrides={"REMOTE_ADDR": f"10.1.0.{i}"})
+    r = c.post("/login", data={"username": long, "password": "bad"},
+               environ_overrides={"REMOTE_ADDR": "10.9.9.8"})
+    assert r.status_code == 429
+
+
 def test_cross_site_post_blocked(app, admin):
     from conftest import ORDER
     r = admin.post("/orders/new", data=ORDER, headers={"Origin": "http://evil.example"})
