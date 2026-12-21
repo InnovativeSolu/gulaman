@@ -1,13 +1,29 @@
-#!/usr/bin/env python3
 """Gulaman order-booking — internal Flask app (admin + view-only)."""
-import os, re, sys, calendar, datetime, hmac, math
-from zoneinfo import ZoneInfo
-import psycopg
-from psycopg.rows import dict_row
+import calendar
+import contextlib
+import datetime
+import hmac
+import math
+import os
+import re
+import sys
 from functools import wraps
 from urllib.parse import urlparse
-from flask import (Flask, g, render_template, request, redirect, url_for,
-                   session, flash, abort)
+from zoneinfo import ZoneInfo
+
+import psycopg
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from psycopg.rows import dict_row
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -205,8 +221,8 @@ def logout():
 # ---------- helpers ----------
 def peso(v):
     try:
-        return "₱{:,.2f}".format(float(v or 0))
-    except Exception:
+        return f"₱{float(v or 0):,.2f}"
+    except (TypeError, ValueError):
         return "₱0.00"
 app.jinja_env.filters["peso"] = peso
 
@@ -292,10 +308,9 @@ def calendar_view():
         (prefix + "%",)).fetchall()
     counts = {}
     for r in rows:
-        try:
+        # order_date is validated ISO; skip anything malformed rather than break the calendar
+        with contextlib.suppress(ValueError, TypeError):
             counts[int(r["order_date"][8:10])] = r["c"]
-        except Exception:
-            pass
     prev = datetime.date(year, month, 1) - datetime.timedelta(days=1)
     nxt = (datetime.date(year, month, 28) + datetime.timedelta(days=10)).replace(day=1)
     return render_template("calendar.html", year=year, month=month,

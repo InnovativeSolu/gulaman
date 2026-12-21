@@ -1,4 +1,6 @@
-import datetime, os
+import datetime
+import os
+
 import pytest
 from conftest import ORDER
 
@@ -181,11 +183,15 @@ def test_cookie_samesite_and_cache(app):
 # ---------- backup.py ----------
 
 def test_backup_export_restore_and_sqlite_import(app, admin, tmp_path, monkeypatch):
-    import json, sqlite3, backup
+    import json
+    import sqlite3
+
+    import backup
     _add(admin, customer_name="Ana", items="1 gallon\nñ")
     _add(admin, customer_name="Ben", total="99.95", down_payment="0")
     path = backup.export(str(tmp_path))
-    data = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
     assert [o["customer_name"] for o in data["orders"]] == ["Ana", "Ben"]
     with pytest.raises(SystemExit):                       # refuses to load on top of data
         backup.load(data["orders"], path)

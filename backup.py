@@ -8,7 +8,14 @@
 Needs DATABASE_URL (e.g. `set -a; source .env.local; set +a` first).
 Use Neon's *direct* (non-pooled) connection string here if you have it; pooled works too.
 """
-import argparse, datetime, decimal, json, os, sqlite3, sys
+import argparse
+import datetime
+import decimal
+import json
+import os
+import sqlite3
+import sys
+
 import psycopg
 from psycopg.rows import dict_row
 
@@ -26,7 +33,8 @@ def connect():
 
 def export(dest_dir):
     with connect() as con:
-        rows = con.execute(f"SELECT {', '.join(COLS)} FROM orders ORDER BY id").fetchall()
+        # bandit B608 is a false positive here: COLS is a fixed tuple of column names in this file; no user input
+        rows = con.execute(f"SELECT {', '.join(COLS)} FROM orders ORDER BY id").fetchall()  # nosec B608
     os.makedirs(dest_dir, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
     path = os.path.join(dest_dir, f"gulaman-{stamp}.json")
@@ -50,7 +58,8 @@ def load(rows, source):
                      "on top. Restore only into an empty database.")
         with con.cursor() as cur:
             cur.executemany(
-                f"INSERT INTO orders ({', '.join(COLS)}) OVERRIDING SYSTEM VALUE "
+                # bandit B608 is a false positive here: fixed column names; the values go in as %s parameters
+                f"INSERT INTO orders ({', '.join(COLS)}) OVERRIDING SYSTEM VALUE "  # nosec B608
                 f"VALUES ({', '.join(['%s'] * len(COLS))})",
                 [[r.get(c) for c in COLS] for r in rows])
         # keep new ids above the restored ones
