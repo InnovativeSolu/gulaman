@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gulaman order-booking — internal Flask app (admin + view-only)."""
-import os, sys, calendar, datetime, hmac, math
+import os, re, sys, calendar, datetime, hmac, math
 from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.rows import dict_row
@@ -214,7 +214,8 @@ def order_balance(o):
     return (o["total"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
 app.jinja_env.globals["balance"] = order_balance
 
-LIMITS = {"customer_name": 100, "contact": 50, "items": 2000, "note": 2000}
+PHONE_CHARS = re.compile(r"[0-9+()\- ]+")
+LIMITS = {"customer_name": 100, "contact": 30, "items": 2000, "note": 2000}
 MAX_AMOUNT = 10_000_000
 
 def form_order():
@@ -230,6 +231,11 @@ def form_order():
     for k, n in LIMITS.items():
         if len(d[k]) > n:
             errors.append(f"{k.replace('_', ' ').capitalize()} is too long (max {n} characters).")
+    # Contact is optional; if given it must be a phone number: digits with the usual
+    # separators (+, space, -, parentheses), 7-15 digits (15 = longest international number).
+    c = d["contact"]
+    if c and (not PHONE_CHARS.fullmatch(c) or not 7 <= sum(ch.isdigit() for ch in c) <= 15):
+        errors.append("Contact number must be a phone number, e.g. 0917 123 4567 or +63 917 123 4567.")
     if d["order_date"]:
         this_year = local_today().year
         try:

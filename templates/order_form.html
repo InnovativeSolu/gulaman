@@ -4,7 +4,7 @@
   <h1>{{ 'New order' if new else 'Edit order' }}</h1>
   <form method="post">
     <label>Customer name* <input name="customer_name" value="{{ o['customer_name'] if o else '' }}" required></label>
-    <label>Contact number <input name="contact" value="{{ o['contact'] if o else '' }}"></label>
+    <label>Contact number <input name="contact" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" pattern="[0-9+\(\) \-]*" title="Digits, spaces, +, - and ( ) only" value="{{ o['contact'] if o else '' }}"></label>
     <div class="row">
       <label>Date* <input type="date" name="order_date" value="{{ o['order_date'] if o else '' }}" required></label>
       <label>Time <input type="time" name="order_time" value="{{ o['order_time'] if o else '' }}"></label>

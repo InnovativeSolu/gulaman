@@ -61,6 +61,6 @@ def viewer(app):
     return c
 
 
-ORDER = {"customer_name": "Ana", "contact": "0917", "order_date": datetime.date.today().isoformat(),
+ORDER = {"customer_name": "Ana", "contact": "0917 123 4567", "order_date": datetime.date.today().isoformat(),
          "order_time": "10:00", "items": "2 gallons", "total": "600",
          "delivery_fee": "50", "down_payment": "200", "note": "", "status": "pending"}
