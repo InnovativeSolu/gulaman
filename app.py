@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import hashlib
 import hmac
+import math
 import os
 import re
 import secrets
@@ -772,6 +773,26 @@ def products_save():
     return redirect(url_for("products", page=request.args.get("page")))
 
 # ---------- analytics ----------
+PLOT_TOP, PLOT_BASE = 12, 188       # px: top and bottom of the bars (see templates/_plot.html)
+
+def plot(points, thick):
+    """A bar plot, worked out here so the page only draws it. points = [(label under the bar, what the bar says,
+    amount)], thick = share of its column a bar fills. Across is in %, so it fits any screen; heights are in px."""
+    most = max(p[2] for p in points)
+    # Round steps for the side: 1, 2, 2.5 or 5 times 10, 100, ... giving at most 5 lines.
+    step = next(s for n in range(12) for m in ("1", "2", "2.5", "5") if (s := Decimal(m) * 10 ** n) * 5 >= most and s % 1 == 0)
+    lines = max(1, math.ceil(most / step))
+    px = (PLOT_BASE - PLOT_TOP) / (step * lines)
+    def short(v):
+        return f"₱{float(v) / 1000000:,g}M" if v >= 1000000 else f"₱{float(v) / 1000:g}k" if v >= 1000 else f"₱{v:.0f}"
+    wide = 100 / len(points)
+    return {
+        "lines": [(round(PLOT_BASE - step * i * px, 1), short(step * i)) for i in range(lines + 1)],
+        "bars": [{"x": round(i * wide, 3), "wide": round(wide, 3), "middle": round((i + .5) * wide, 3),
+                  "left": round((i + (1 - thick) / 2) * wide, 3), "thick": round(wide * thick, 3),
+                  "high": round(max(float(amount * px), 2), 1) if amount else 0, "label": label, "says": says}
+                 for i, (label, says, amount) in enumerate(points)]}
+
 @app.route("/analytics")
 @login_required
 @admin_required
@@ -785,6 +806,14 @@ def analytics():
     found = {r["period"]: r for r in db().execute(sales, (7, f"{year:04d}-%")).fetchall()}
     monthly = [{"month": m, "name": calendar.month_name[m],
                 **found.get(f"{year:04d}-{m:02d}", {"sales": Decimal(0), "orders": 0})} for m in range(1, 13)]
+    def says(when, r):
+        return f"{when}: {peso(r['sales'])}, {r['orders']:,} order{'' if r['orders'] == 1 else 's'}"
+    none, by_day = {"sales": Decimal(0), "orders": 0}, {r["period"]: r for r in daily}
+    dates = [f"{year:04d}-{month:02d}-{d:02d}" for d in range(1, calendar.monthrange(year, month)[1] + 1)]
+    daily_plot = plot([(d if d == 1 or d % 5 == 0 else "", says(mdy(iso), r), r["sales"]) for d, iso in
+                       enumerate(dates, 1) for r in [by_day.get(iso, none)]], .7)
+    monthly_plot = plot([(calendar.month_abbr[m["month"]], says(f"{m['name']} {year}", m), m["sales"])
+                         for m in monthly], .5)
     products = db().execute(
         "SELECT p.name, SUM(i.qty) AS qty FROM order_items i JOIN orders o ON o.id = i.order_id "
         "JOIN products p ON p.id = i.product_id "
@@ -792,6 +821,7 @@ def analytics():
         "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", (this_month,)).fetchall()
     return render_template("analytics.html", year=year, month=month, month_name=calendar.month_name[month],
                            prev=prev, nxt=nxt, daily=daily, monthly=monthly, products=products,
+                           daily_plot=daily_plot, monthly_plot=monthly_plot,
                            month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly))
 
 if __name__ == "__main__":

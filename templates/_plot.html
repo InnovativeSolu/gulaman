@@ -1,0 +1,20 @@
+{# A bar plot from plot() in app.py. Sizes are SVG attributes: the CSP allows no inline styles.
+   now = the bar to stress (month plot); on a phone its labels are one letter.
+   The tables on the page hold the same amounts, so the picture gets one short description. #}
+{% macro bar_plot(title, p, now=none) %}
+<section class="card plot">
+  <h2>{{ title }}</h2>
+  <p class="says js-only" role="status" data-hint="Tap a bar to see its amount.">Tap a bar to see its amount.</p>
+  <div class="plotrow">
+    <svg class="side" width="52" height="212" aria-hidden="true">{% for y, text in p.lines %}<text x="46" y="{{ y + 4 }}">{{ text }}</text>{% endfor %}</svg>
+    <svg class="bars" height="212" role="img" aria-label="Bar plot: {{ title }}. The table below has every amount.">
+      {% for y, text in p.lines %}<line x1="0" x2="100%" y1="{{ y }}" y2="{{ y }}"></line>{% endfor %}
+      <svg width="100%" height="188">
+        {% for b in p.bars %}<g class="{{ 'other' if now and now != loop.index }}" data-says="{{ b.says }}"><rect class="column" x="{{ b.x }}%" width="{{ b.wide }}%" height="188"></rect>{% if b.high %}<rect class="mark" x="{{ b.left }}%" width="{{ b.thick }}%" y="{{ 188 - b.high }}" height="{{ b.high + 4 }}" rx="3"></rect>{% endif %}</g>
+        {% endfor %}
+      </svg>
+      {% for b in p.bars %}{% if b.label %}<text class="{{ 'now' if now == loop.index }}" x="{{ b.middle }}%" y="206">{% if now %}{{ b.label[0] }}<tspan>{{ b.label[1:] }}</tspan>{% else %}{{ b.label }}{% endif %}</text>{% endif %}{% endfor %}
+    </svg>
+  </div>
+</section>
+{% endmacro %}

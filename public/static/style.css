@@ -196,3 +196,19 @@ h2{margin:0 0 8px;font-size:1.125rem;line-height:1.25}
   .stats th,.stats td{padding:0 4px;font-size:.875rem}
   .stats .barcell{width:24%}
 }
+/* plots: one bar per day or month */
+.plot{padding:16px;margin-bottom:16px}
+.says{margin:0 0 8px;min-height:24px;color:var(--muted);font-variant-numeric:tabular-nums}
+.says.on{color:var(--ink);font-weight:600}
+.plotrow{display:flex}
+.side{flex:none}
+.bars{flex:1;min-width:0;width:100%;touch-action:pan-y}
+.plot text{fill:var(--muted);font-size:.75rem;text-anchor:middle}
+.plot .side text{text-anchor:end}
+.plot .now{fill:var(--ink);font-weight:700}
+.plot line{stroke:var(--line)}
+.column{fill:transparent}
+.on>.column{fill:var(--soft)}
+.mark{fill:var(--accent);pointer-events:none}
+.other .mark{opacity:.65}
+@media (max-width:600px){.plot{padding:16px 12px}.plot text{font-size:.6875rem}.plot tspan{display:none}}

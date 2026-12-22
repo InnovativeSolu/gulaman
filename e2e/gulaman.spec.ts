@@ -172,6 +172,24 @@ test.describe("admin", () => {
     await expect(page.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
   });
 
+  test("analytics plots: pointing at or tapping a bar says its amount", async ({ page }) => {
+    await page.goto("/analytics?year=2027&month=1");
+    const plot = page.locator(".plot").first(), svg = plot.locator(".bars"), says = plot.locator(".says");
+    await expect(page.locator(".plot")).toHaveCount(2);
+    await expect(plot.locator("g")).toHaveCount(31);
+    await expect(plot.locator(".mark")).toHaveCount(2);
+    const at = async (day: number) => { const b = (await svg.boundingBox())!; return [b.x + b.width * (day - .5) / 31, b.y + 100] as const; };
+    await page.mouse.move(...await at(22));
+    await expect(says).toHaveText("01/22/2027: ₱10,800.00, 1 order");
+    await page.mouse.move(...await at(8));
+    await expect(says).toHaveText("01/08/2027: ₱2,400.00, 2 orders");
+    await expect(plot.locator("g.on")).toHaveCount(1);
+    const mark = (await plot.locator("g.on .mark").boundingBox())!, [x] = await at(8);
+    expect(Math.abs(mark.x + mark.width / 2 - x)).toBeLessThan(2);                       // the bar is where one points
+    await page.mouse.move(5, 5);
+    await expect(says).toHaveText("Tap a bar to see its amount.");
+  });
+
   test("the browser offers to install the app", async ({ page }) => {
     await page.goto("/calendar");
     const cdp = await page.context().newCDPSession(page);

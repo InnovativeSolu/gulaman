@@ -728,8 +728,8 @@ def test_analytics_adds_up(app, admin):
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
     t = _stats(html)
     assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
-    assert t["Daily sales in December"] == [["12/05/2026", "2", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00"]]
-    months = {r[0]: r[1:] for r in t["Monthly sales in 2026"]}
+    assert t["Amounts by day, December"] == [["12/05/2026", "2", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00"]]
+    months = {r[0]: r[1:] for r in t["Amounts by month, 2026"]}
     assert len(months) == 12 and months["December"] == ["3", "₱2,200.21"]
     assert months["November"] == ["1", "₱50.00"] and months["January"] == ["0", "₱0.00"]
     assert "<dd>₱2,250.21</dd>" in html                                    # the year
@@ -742,7 +742,37 @@ def test_analytics_empty_month_and_orders_from_before_products(app, admin):
         con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES "
                     "('Old', '2026-12-05', 'x', 900, NULL), ('No price', '2026-12-06', 'x', NULL, 'pending')")
     t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
-    assert t["Daily sales in December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
+    assert t["Amounts by day, December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
+
+
+def test_plots_match_the_amounts(app, admin):
+    for date, price in (("2028-02-01", "1000"), ("2028-02-29", "4000"), ("2028-02-29", "500"), ("2028-05-10", "0.10")):
+        _add(admin, order_date=date, qty="1", price=price, down_payment="0", delivery_fee="75")
+    with app.connect() as con:                                                 # older than the form accepts is fine here
+        con.execute("UPDATE orders SET status='cancelled' WHERE total=500")
+    html = admin.get("/analytics?year=2028&month=2").get_data(as_text=True)
+    daily, monthly = html.split('<section class="card plot">')[1:3]
+    says = re.findall(r'data-says="([^"]*)"', daily)
+    assert len(says) == 29 and says[0] == "02/01/2028: ₱1,000.00, 1 order"          # every day, leap year included
+    assert says[28] == "02/29/2028: ₱4,000.00, 1 order" and says[1] == "02/02/2028: ₱0.00, 0 orders"
+    high = [float(h) - 4 for h in re.findall(r'class="mark"[^>]* height="([^"]*)"', daily)]
+    assert high == [44.0, 176.0]                                                   # 1,000 is a quarter of 4,000
+    assert re.findall(r"<text[^>]*>(₱[^<]*)<", daily) == ["₱0", "₱1k", "₱2k", "₱3k", "₱4k"]
+    says = re.findall(r'data-says="([^"]*)"', monthly.split("</section>")[0])
+    assert len(says) == 12 and says[1] == "February 2028: ₱5,000.00, 2 orders"
+    high = [float(h) - 4 for h in re.findall(r'class="mark"[^>]* height="([^"]*)"', monthly.split("</section>")[0])]
+    assert high == [176.0, 2.0]                                                    # ten centavos can still be seen
+    empty = admin.get("/analytics?year=2031&month=5").get_data(as_text=True)
+    assert 'class="card plot"' not in empty
+
+
+@pytest.mark.parametrize("most", ["0.01", "1", "4", "5", "5.01", "12", "99.99", "100", "10800", "123456.78", "99999999.99"])
+def test_plot_side_covers_the_highest_bar(app, most):
+    from decimal import Decimal
+    p = app.plot([("1", "x", Decimal(0)), ("2", "y", Decimal(most))], .7)
+    assert 2 <= len(p["lines"]) <= 6 and p["lines"][0] == (188, "₱0") and p["lines"][-1][0] == 12
+    assert not any(text.endswith(".0k") or len(text) > 7 for _, text in p["lines"])
+    assert p["bars"][0]["high"] == 0 and 2 <= p["bars"][1]["high"] <= 176
 
 
 def test_can_be_installed_on_a_phone(app):

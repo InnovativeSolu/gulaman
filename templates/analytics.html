@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{# Each row is its own bar chart: the number is always written out, the bar only helps to compare. #}
+{% from "_plot.html" import bar_plot %}
+{# Products: each row is its own bar; the number is always written out, the bar only helps to compare. #}
 {% macro bar(value, most) %}<td class="barcell" aria-hidden="true"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none"><rect width="{{ '%.2f'|format(100 * value / most) if most else 0 }}" height="10"></rect></svg></td>{% endmacro %}
 {% block content %}
 <div class="calhead">
@@ -14,6 +15,8 @@
   <div class="card"><dt>Sales in {{ year }}</dt><dd>{{ year_sales|peso }}</dd></div>
 </dl>
 <p class="muted">Sales are the full price of the products, by delivery date. Delivery fees and cancelled orders are not counted.</p>
+{% if daily %}{{ bar_plot('Daily sales in ' ~ month_name, daily_plot) }}{% endif %}
+{% if month_sales['orders'] or year_sales %}{{ bar_plot('Monthly sales in ' ~ year, monthly_plot, month) }}{% endif %}
 
 <section class="card stats">
   <h2>Most ordered products</h2>
@@ -28,13 +31,12 @@
 </section>
 
 <section class="card stats">
-  <h2>Daily sales in {{ month_name }}</h2>
+  <h2>Amounts by day, {{ month_name }}</h2>
   {% if daily %}
-  {% set most = daily|map(attribute='sales')|max %}
   <table>
-    <thead><tr><th>Date</th><th class="barcell" aria-hidden="true"></th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
+    <thead><tr><th>Date</th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
     <tbody>{% for d in daily %}
-      <tr><th scope="row"><a href="{{ url_for('orders', **{'from': d['period'], 'to': d['period']}) }}">{{ d['period']|mdy }}</a></th>{{ bar(d['sales'], most) }}<td class="num">{{ '{:,}'.format(d['orders']) }}</td><td class="num">{{ d['sales']|peso }}</td></tr>
+      <tr><th scope="row"><a href="{{ url_for('orders', **{'from': d['period'], 'to': d['period']}) }}">{{ d['period']|mdy }}</a></th><td class="num">{{ '{:,}'.format(d['orders']) }}</td><td class="num">{{ d['sales']|peso }}</td></tr>
     {% endfor %}</tbody>
   </table>
   <p class="hint">Days without orders are left out.</p>
@@ -42,12 +44,11 @@
 </section>
 
 <section class="card stats">
-  <h2>Monthly sales in {{ year }}</h2>
-  {% set most = monthly|map(attribute='sales')|max %}
+  <h2>Amounts by month, {{ year }}</h2>
   <table>
-    <thead><tr><th>Month</th><th class="barcell" aria-hidden="true"></th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
+    <thead><tr><th>Month</th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
     <tbody>{% for m in monthly %}
-      <tr{% if m['month'] == month %} aria-current="true"{% endif %}><th scope="row"><a href="{{ url_for('analytics', year=year, month=m['month']) }}">{{ m['name'] }}</a></th>{{ bar(m['sales'], most) }}<td class="num">{{ '{:,}'.format(m['orders']) }}</td><td class="num">{{ m['sales']|peso }}</td></tr>
+      <tr{% if m['month'] == month %} aria-current="true"{% endif %}><th scope="row"><a href="{{ url_for('analytics', year=year, month=m['month']) }}">{{ m['name'] }}</a></th><td class="num">{{ '{:,}'.format(m['orders']) }}</td><td class="num">{{ m['sales']|peso }}</td></tr>
     {% endfor %}</tbody>
   </table>
 </section>

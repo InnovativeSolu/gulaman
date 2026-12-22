@@ -163,6 +163,26 @@ document.addEventListener("submit", function (e) {
   }, failed);
 });
 
+// Analytics plots: pointing at a bar, tapping it, or sliding along with a finger says what it stands for.
+document.querySelectorAll(".plot").forEach(function (plot) {
+  var svg = plot.querySelector(".bars"), says = plot.querySelector(".says"), groups = svg.querySelectorAll("g");
+  function pick(e) {
+    var box = svg.getBoundingClientRect(), i = Math.floor((e.clientX - box.left) / box.width * groups.length);
+    var now = groups[Math.min(Math.max(i, 0), groups.length - 1)];
+    groups.forEach(function (g) { g.classList.toggle("on", g === now); });
+    says.textContent = now.dataset.says;
+    says.classList.add("on");
+  }
+  svg.addEventListener("pointerdown", pick);
+  svg.addEventListener("pointermove", pick);
+  svg.addEventListener("pointerleave", function (e) {
+    if (e.pointerType !== "mouse") return;             // after a tap the amount stays
+    groups.forEach(function (g) { g.classList.remove("on"); });
+    says.textContent = says.dataset.hint;
+    says.classList.remove("on");
+  });
+});
+
 // Orders filters: one calendar for the first and last day, in place of the two date boxes (which are still sent).
 (function () {
   var box = document.querySelector(".range"), panel = document.querySelector(".filterbox");
