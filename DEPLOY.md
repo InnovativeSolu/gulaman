@@ -46,7 +46,7 @@ log out, log in as viewer. Then delete the test orders and send your brother:
 - the admin password, sent separately from the link (e.g. tell him on a call)
 
 ## Day to day
-- **Backups** (weekly is sensible): `set -a; source .env.local; set +a; .venv/bin/python backup.py`
+- **Backups** run automatically every day while this laptop is on (systemd user timer `gulaman-backup.timer`, catches up after it was off): orders + a full copy of the code into `~/Backups/gulaman/`, last 30 of each; a failure pops up a desktop notification. Run one now: `./backup-daily.sh`. Check the timer: `systemctl --user list-timers gulaman-backup.timer`. Copy `~/Backups/gulaman/` to a USB drive or cloud storage now and then. Restore code: `git clone ~/Backups/gulaman/code-DATE.bundle gulaman`.
   → `~/Backups/gulaman/gulaman-DATE_TIME.json` (keeps the last 30).
   Restore into an empty database: `.venv/bin/python backup.py --restore FILE.json`.
 - **Update the app**: commit, run the tests, `npx vercel --prod`.
