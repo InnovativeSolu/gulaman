@@ -576,11 +576,11 @@ def _stats(html):
     """The page's tables as {heading: [[cell, ...], ...]}, bars left out."""
     import re
     out = {}
-    for s in re.findall(r'<section class="card stats">(.*?)</section>', html, re.S):
+    for s in re.findall(r'<section class="card stats">(.*?)</section>', html, re.DOTALL):
         body = s.split("<tbody>")[1] if "<tbody>" in s else ""
         out[re.search(r"<h2>(.*?)</h2>", s)[1]] = [
-            [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.S)
-             if "<svg" not in c] for r in re.findall(r"<tr.*?</tr>", body, re.S)]
+            [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.DOTALL)
+             if "<svg" not in c] for r in re.findall(r"<tr.*?</tr>", body, re.DOTALL)]
     return out
 
 
