@@ -42,15 +42,22 @@ button:hover,.btn:hover{filter:brightness(.95)}
 .pagehead h1{margin:0}
 .filters{display:flex;gap:8px;margin-bottom:16px;position:relative}
 .filters input[type=search]{flex:1;min-width:0;margin:0}
-.filterbox summary{gap:8px;list-style:none;white-space:nowrap}
+.filterbox>summary{gap:8px;list-style:none;white-space:nowrap}
 .filterbox summary::-webkit-details-marker{display:none}
 .count{min-width:24px;padding:0 6px;border-radius:12px;background:var(--accent);color:var(--accent-ink);font-size:.8125rem;line-height:24px;text-align:center}
 .filterpanel{position:absolute;z-index:2;top:100%;right:0;width:360px;max-width:100%;margin-top:8px;padding:16px;box-shadow:0 8px 24px rgb(0 0 0/.2);max-height:max(360px,calc(100vh - 250px));max-height:max(360px,calc(100dvh - 250px));overflow-y:auto}
 /* Apply and Clear stay in sight while the rest scrolls */
 .filterpanel .actions{position:sticky;bottom:-16px;margin:8px -16px -16px;padding:12px 16px;background:var(--card);border-top:1px solid var(--line)}
 .filterpanel label{margin:8px 0}
-.picks{display:flex;flex-wrap:wrap;gap:8px;max-height:148px;overflow:auto;margin-top:12px}
-.picks label{margin:0;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;color:var(--ink);cursor:pointer}
+/* scroll-margin: opened, the list ends above the bar with Apply */
+.pickbox{scroll-margin-bottom:88px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
+.pickbox summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0 16px 0 12px;list-style:none;cursor:pointer;border-radius:8px}
+.pickbox summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickbox summary::after{content:"";flex:none;width:8px;height:8px;margin-top:-4px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.pickbox[open] summary::after{margin-top:4px;transform:rotate(225deg)}
+.picks{max-height:200px;overflow:auto;border-top:1px solid var(--line)}
+.filterpanel .picks label{margin:0;padding:0 12px;color:var(--ink);cursor:pointer;overflow-wrap:anywhere}
+.picks label:hover{background:var(--hover)}
 .picks input:focus-visible{outline-offset:-3px}
 .shown{margin:-4px 0 16px;color:var(--muted);overflow-wrap:anywhere}
 /* one calendar for the first and last day */

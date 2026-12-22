@@ -263,12 +263,23 @@ document.querySelectorAll(".plot").forEach(function (plot) {
     paint();
   });
   draw();
+  // The products dropdown: its text says what is ticked. Escape closes it before the whole box.
+  var pick = panel.querySelector(".pickbox");
+  if (pick) {
+    pick.addEventListener("change", function () {
+      pick.querySelector("summary span").textContent = Array.from(pick.querySelectorAll("input:checked"), function (i) {
+        return i.dataset.name;
+      }).join(", ") || "All products";
+    });
+    pick.addEventListener("toggle", function () { if (pick.open) pick.scrollIntoView({ block: "nearest" }); });
+  }
   // A tap outside or Escape closes the box.
   document.addEventListener("click", function (e) { if (!panel.contains(e.target)) panel.open = false; });
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || !panel.open) return;
-    panel.open = false;
-    panel.querySelector("summary").focus();
+    var inner = pick && pick.open && pick.contains(document.activeElement) ? pick : panel;
+    inner.open = false;
+    inner.querySelector("summary").focus();
   });
 })();
 

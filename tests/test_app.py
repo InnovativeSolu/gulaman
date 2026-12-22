@@ -829,6 +829,16 @@ def test_calendar_day_opens_that_day(app, admin):
     assert _names(html) == ["Ana"] and b'href="/orders/new?date=2026-12-10"' in html.data
 
 
+def test_products_filter_says_what_is_ticked(app, admin):
+    def said(qs=""):
+        return re.search(r'<span id="picked">(.*?)</span>', admin.get("/orders" + qs).get_data(as_text=True))[1]
+    with app.connect() as con:
+        pid = con.execute("INSERT INTO products (name, price) VALUES ('Sago & <b>', 1) RETURNING id").fetchone()["id"]
+    assert said() == "All products" and said("?product=999") == "All products"
+    assert said(f"?product={pid}") == "Sago &amp; &lt;b&gt;"
+    assert said(f"?product={pid}&product=1") == "Gulaman, Sago &amp; &lt;b&gt;"
+
+
 def _card(resp):
     """The orders card under the calendar: (heading, names, all of its text)."""
     html = resp.get_data(as_text=True).split('<section class="card dayorders"')[1].split("</section>")[0]

@@ -24,10 +24,14 @@
         {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s|capitalize }}</option>{% endfor %}
       </select>
       {% if products %}
-      <h2 class="part">Products</h2>
+      <h2 class="part" id="part-products">Products</h2>
+      {# a dropdown where more than one can be ticked; app.js keeps its text up to date #}
+      <details class="pickbox">
+      <summary aria-labelledby="part-products picked"><span id="picked">{% for p in products if p['id'] in ids %}{{ ', ' if not loop.first }}{{ p['name'] }}{% else %}All products{% endfor %}</span></summary>
       <div class="picks" role="group" aria-label="Products (an order with any of the ticked ones is shown)">
-        {% for p in products %}<label class="check"><input type="checkbox" name="product" value="{{ p['id'] }}" {{ 'checked' if p['id'] in ids }}> {{ p['name'] }}{{ ' (hidden)' if not p['active'] }}</label>{% endfor %}
+        {% for p in products %}<label class="check"><input type="checkbox" name="product" value="{{ p['id'] }}" data-name="{{ p['name'] }}" {{ 'checked' if p['id'] in ids }}> {{ p['name'] }}{{ ' (hidden)' if not p['active'] }}</label>{% endfor %}
       </div>
+      </details>
       {% endif %}
       <div class="actions">
         <button type="submit">Apply</button>

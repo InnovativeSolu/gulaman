@@ -62,7 +62,8 @@ test.describe("admin", () => {
     await expect(names).toHaveText(["Carla Dizon-Villanueva de los Santos", "Ben Santos", "Ana Reyes"]);   // newest first
     await expect(page.locator(".totals")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Apply" })).toBeHidden();
-    const open = () => page.locator(".filterbox summary").click();
+    const open = () => page.locator(".filterbox > summary").click();
+    const picked = page.locator(".pickbox summary");
     const go = async (month: string, label = "Next month") => {
       for (let i = 0; i < 40 && !(await page.locator(".rangehead").innerText()).includes(month); i++)
         await page.getByRole("button", { name: label }).click();
@@ -81,18 +82,28 @@ test.describe("admin", () => {
     await expect(page.locator(".rangetext")).toContainText("01/08/2027 – 01/22/2027");
     await expect(page.locator(".days .between")).toHaveCount(13);
     await page.getByLabel("Status").selectOption("confirmed");
-    await page.getByLabel("Gulaman").check();
-    await page.getByLabel("Leche flan").check();
+    await expect(picked).toHaveText("All products");
+    await expect(page.getByLabel("Gulaman", { exact: true })).toBeHidden();                                   // a dropdown, closed at first
+    await picked.click();
+    await page.getByLabel("Gulaman", { exact: true }).check();
+    await expect(picked).toHaveText("Gulaman");
+    await page.getByLabel("Leche flan", { exact: true }).check();
+    await expect(picked).toHaveText("Gulaman, Leche flan");
+    await page.keyboard.press("Escape");                                                    // closes only the dropdown
+    await expect(page.getByLabel("Gulaman", { exact: true })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Apply" })).toBeVisible();
+    await picked.click();
     await expect(page.getByRole("button", { name: "Apply" })).toBeInViewport({ ratio: 1 });   // no scrolling to find it
     await checkPage(page, info, "admin-filters-open", { fullPage: false });
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-22&status=confirmed&product=1&product=2/);
     await expect(names).toHaveText(["Ana Reyes"]);
     await expect(page.locator(".shown")).toHaveText("Showing: 01/08/2027 – 01/22/2027 · Confirmed · Gulaman, Leche flan");
-    await expect(page.locator(".filterbox summary")).toContainText("3");
+    await expect(page.locator(".filterbox > summary")).toContainText("3");
     await open();                                                                      // opens on what is chosen
     await expect(page.locator(".rangehead")).toContainText("January 2027");
     await expect(page.locator(".days .picked")).toHaveText(["8", "22"]);
+    await expect(picked).toHaveText("Gulaman, Leche flan");
     await page.getByLabel("Status").selectOption("");
     await day("January 8, 2027").click();                                                   // one tap = one day
     await page.getByRole("button", { name: "Apply" }).click();
@@ -120,7 +131,7 @@ test.describe("admin", () => {
     test.use({ javaScriptEnabled: false });
     test("the filters still work, with two date boxes", async ({ page }) => {
       await page.goto("/orders");
-      await page.locator(".filterbox summary").click();
+      await page.locator(".filterbox > summary").click();
       await page.getByLabel("From").fill("2027-01-08");
       await page.getByLabel("To", { exact: true }).fill("2027-01-08");
       await page.getByRole("button", { name: "Apply" }).click();
@@ -164,6 +175,27 @@ test.describe("admin", () => {
         if (!ids.size) html = "";
       }
     }
+  });
+
+  test("filters: the products dropdown stays small with many products", async ({ page }) => {
+    await page.goto("/orders");
+    await page.locator(".filterbox > summary").click();
+    const picks = page.locator(".picks"), picked = page.locator(".pickbox summary");
+    await picks.evaluate(e => { for (let i = 0; i < 40; i++) {
+      const c = e.firstElementChild!.cloneNode(true) as HTMLElement, box = c.querySelector("input")!;
+      box.value = String(1000 + i); box.dataset.name = `A product with quite a long name ${i}`;
+      c.lastChild!.textContent = " " + box.dataset.name; e.append(c); } });
+    await picked.click();
+    const above = async () => {                                                              // the list, not behind Apply
+      const list = (await picks.boundingBox())!, bar = (await page.locator(".filterpanel .actions").boundingBox())!;
+      return bar.y - list.y - list.height;
+    };
+    await expect.poll(above).toBeGreaterThanOrEqual(0);
+    for (let i = 30; i < 34; i++) await page.getByLabel(`A product with quite a long name ${i}`).check();
+    expect((await picks.boundingBox())!.height).toBeLessThan(210);
+    expect((await picked.boundingBox())!.height).toBeLessThan(50);                          // many ticked: still one line
+    await expect(page.getByRole("button", { name: "Apply" })).toBeInViewport({ ratio: 1 });
+    expect(await page.locator(".filterpanel").evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
   });
 
   test("calendar: a tapped day shows its orders below, which open in the modal", async ({ page }) => {
