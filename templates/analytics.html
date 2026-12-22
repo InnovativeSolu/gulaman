@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_plot.html" import bar_plot %}
+{% from "_pager.html" import pager %}
 {# Products: each row is its own bar; the number is always written out, the bar only helps to compare. #}
 {% macro bar(value, most) %}<td class="barcell" aria-hidden="true"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none"><rect width="{{ '%.2f'|format(100 * value / most) if most else 0 }}" height="10"></rect></svg></td>{% endmacro %}
 {% block content %}
@@ -18,19 +19,20 @@
 {% if daily %}{{ bar_plot('Daily sales in ' ~ month_name, daily_plot) }}{% endif %}
 {% if month_sales['orders'] or year_sales %}{{ bar_plot('Monthly sales in ' ~ year, monthly_plot, month) }}{% endif %}
 
-<section class="card stats">
+<section class="card stats" id="top">
   <h2>Most ordered products</h2>
   {% if products %}
   <table>
     <thead><tr><th>Product</th><th class="barcell" aria-hidden="true"></th><th class="num">Quantity</th></tr></thead>
     <tbody>{% for p in products %}
-      <tr><th scope="row">{{ p['name'] }}</th>{{ bar(p['qty'], products[0]['qty']) }}<td class="num">{{ '{:,}'.format(p['qty']) }}</td></tr>
+      <tr><th scope="row">{{ p['name'] }}</th>{{ bar(p['qty'], most) }}<td class="num">{{ '{:,}'.format(p['qty']) }}</td></tr>
     {% endfor %}</tbody>
   </table>
+  {{ pager('analytics', top, top_last, {'year': year, 'month': month, 'days': days}, 'top', 'top', 'Pages of products') }}
   {% else %}<p class="muted">No products ordered in {{ month_name }}.</p>{% endif %}
 </section>
 
-<section class="card stats">
+<section class="card stats" id="days">
   <h2>Amounts by day, {{ month_name }}</h2>
   {% if daily %}
   <table>
@@ -39,6 +41,7 @@
       <tr><th scope="row"><a href="{{ url_for('orders', **{'from': d['period'], 'to': d['period']}) }}">{{ d['period']|mdy }}</a></th><td class="num">{{ '{:,}'.format(d['orders']) }}</td><td class="num">{{ d['sales']|peso }}</td></tr>
     {% endfor %}</tbody>
   </table>
+  {{ pager('analytics', days, days_last, {'year': year, 'month': month, 'top': top}, 'days', 'days', 'Pages of days') }}
   <p class="hint">Days without orders are left out.</p>
   {% else %}<p class="muted">No sales in {{ month_name }}.</p>{% endif %}
 </section>

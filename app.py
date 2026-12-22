@@ -465,10 +465,10 @@ def calendar_view():
 # ---------- orders ----------
 PER_PAGE = 20
 
-def page_of(total):
-    """(page to show, last page) for ?page=. Junk is page 1; too far is the last page."""
-    last = max(1, -(-total // PER_PAGE))
-    raw = request.args.get("page", "")
+def page_of(total, key="page", size=PER_PAGE):
+    """(page to show, last page) for ?page= (or another key). Junk is page 1; too far is the last page."""
+    last = max(1, -(-total // size))
+    raw = request.args.get(key, "")
     return (min(max(int(raw), 1), last) if re.fullmatch(r"[0-9]{1,9}", raw) else 1), last
 
 def filter_date(key, label):
@@ -819,8 +819,13 @@ def analytics():
         "JOIN products p ON p.id = i.product_id "
         "WHERE o.order_date LIKE %s AND o.status IS DISTINCT FROM 'cancelled' "
         "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", (this_month,)).fetchall()
+    size = 10           # two lists on this page, so each has its own page number: ?top= and ?days=
+    top, top_last = page_of(len(products), "top", size)
+    days, days_last = page_of(len(daily), "days", size)
     return render_template("analytics.html", year=year, month=month, month_name=calendar.month_name[month],
-                           prev=prev, nxt=nxt, daily=daily, monthly=monthly, products=products,
+                           prev=prev, nxt=nxt, daily=daily[(days - 1) * size:days * size], monthly=monthly,
+                           products=products[(top - 1) * size:top * size], most=products[0]["qty"] if products else 0,
+                           top=top, top_last=top_last, days=days, days_last=days_last,
                            daily_plot=daily_plot, monthly_plot=monthly_plot,
                            month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly))
 

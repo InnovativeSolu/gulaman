@@ -707,7 +707,7 @@ def _stats(html):
     """The page's tables as {heading: [[cell, ...], ...]}, bars left out."""
     import re
     out = {}
-    for s in re.findall(r'<section class="card stats">(.*?)</section>', html, re.DOTALL):
+    for s in re.findall(r'<section class="card stats"[^>]*>(.*?)</section>', html, re.DOTALL):
         body = s.split("<tbody>")[1] if "<tbody>" in s else ""
         out[re.search(r"<h2>(.*?)</h2>", s)[1]] = [
             [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.DOTALL)
@@ -743,6 +743,34 @@ def test_analytics_empty_month_and_orders_from_before_products(app, admin):
                     "('Old', '2026-12-05', 'x', 900, NULL), ('No price', '2026-12-06', 'x', NULL, 'pending')")
     t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
     assert t["Amounts by day, December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
+
+
+def test_analytics_lists_have_pages(app, admin):
+    with app.connect() as con:
+        for n in range(1, 24):                                  # 23 products and 23 days; product n was ordered n times
+            pid = con.execute("INSERT INTO products (name, price) VALUES (%s, 1) RETURNING id", (f"P{n:02}",)).fetchone()["id"]
+            oid = con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('A', %s, 'x', %s) "
+                              "RETURNING id", (f"2026-12-{n:02}", n)).fetchone()["id"]
+            con.execute("INSERT INTO order_items (order_id, product_id, product_name, unit_price, qty) "
+                        "VALUES (%s, %s, 'x', 1, %s)", (oid, pid, n))
+    def page(qs):
+        html = admin.get("/analytics?year=2026&month=12" + qs).get_data(as_text=True)
+        t = _stats(html)
+        return html, [r[0] for r in t["Most ordered products"]], [r[0] for r in t["Amounts by day, December"]]
+    html, top, days = page("")
+    assert top == [f"P{n:02}" for n in range(23, 13, -1)] and days == [f"12/{n:02}/2026" for n in range(1, 11)]
+    assert html.count("Page 1 of 3") == 2 and "₱276.00" in html              # the totals still count every page
+    html, top, days = page("&top=3&days=2")
+    assert top == ["P03", "P02", "P01"] and days == [f"12/{n:02}/2026" for n in range(11, 21)]
+    links = [h.replace("&amp;", "&") for h in re.findall(r'href="(/analytics\?[^"]*#[^"]*)"', html)]
+    assert len(links) == 3                                                    # each list keeps the other one's page
+    for href in links:
+        assert "year=2026" in href and "month=12" in href and ("days=2" in href) == href.endswith("#top")
+        assert ("top=3" in href) == href.endswith("#days") and admin.get(href).status_code == 200
+    assert [float(w) for w in re.findall(r'<rect width="([^"]*)"', html)] == [13.04, 8.7, 4.35]   # against the best, not the page
+    for junk in ("&top=99&days=99", "&top=0&days=-1", "&top=x&days="):
+        assert page(junk)[1] and page(junk)[2]
+    assert page("&top=99")[1] == ["P03", "P02", "P01"]
 
 
 def test_plots_match_the_amounts(app, admin):

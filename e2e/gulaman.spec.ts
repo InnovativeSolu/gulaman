@@ -172,6 +172,30 @@ test.describe("admin", () => {
     await expect(page.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
   });
 
+  test("analytics: long lists have pages, and Next stays at the list", async ({ page }, info) => {
+    const name = "Days check", post = (url: string, form: any) => page.request.post(url, { form });
+    try {
+      for (let d = 1; d <= 12; d++)
+        await post("/orders/new", { customer_name: name, contact: "09171234567", order_date: `2027-04-${String(d).padStart(2, "0")}`,
+                                    product_id: 1, qty: 1, price: 300, delivery_fee: 0, down_payment: 0 });
+      await page.goto("/analytics?year=2027&month=4");
+      const days = page.locator("#days"), rows = days.locator("tbody tr");
+      await expect(rows).toHaveCount(10);
+      await checkPage(page, info, "admin-analytics-paged");
+      await days.getByRole("link", { name: /next/i }).click();
+      await expect(rows).toHaveCount(2);
+      await expect(days).toContainText("Page 2 of 2");
+      await expect(days.getByRole("heading")).toBeInViewport();                        // not back at the top
+      await expect(page.locator(".plot .mark").first()).toBeAttached();
+      await expect(page.locator(".plot").first().locator(".mark")).toHaveCount(12);     // the plot shows every day
+      await days.getByRole("link", { name: /previous/i }).click();
+      await expect(rows).toHaveCount(10);
+    } finally {
+      const html = await (await page.request.get(`/orders?q=${encodeURIComponent(name)}`)).text();
+      for (const id of new Set([...html.matchAll(/\/orders\/(\d+)/g)].map(m => m[1]))) await post(`/orders/${id}/delete`, {});
+    }
+  });
+
   test("analytics plots: pointing at or tapping a bar says its amount", async ({ page }) => {
     await page.goto("/analytics?year=2027&month=1");
     const plot = page.locator(".plot").first(), svg = plot.locator(".bars"), says = plot.locator(".says");

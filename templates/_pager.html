@@ -1,9 +1,10 @@
-{% macro pager(endpoint, page, last, filters={}) %}
+{# key = the name of the page number in the address; section = where on the page to land. #}
+{% macro pager(endpoint, page, last, filters={}, key="page", section=none, name="Pages") %}
 {% if last > 1 %}
-<nav class="pager" aria-label="Pages">
-  {% if page > 1 %}<a class="btn" href="{{ url_for(endpoint, page=page - 1, **filters) }}">&larr; Previous</a>{% endif %}
+<nav class="pager" aria-label="{{ name }}">
+  {% if page > 1 %}<a class="btn" href="{{ url_for(endpoint, _anchor=section, **dict(filters, **{key: page - 1})) }}">&larr; Previous</a>{% endif %}
   <span>Page {{ page }} of {{ last }}</span>
-  {% if page < last %}<a class="btn" href="{{ url_for(endpoint, page=page + 1, **filters) }}">Next &rarr;</a>{% endif %}
+  {% if page < last %}<a class="btn" href="{{ url_for(endpoint, _anchor=section, **dict(filters, **{key: page + 1})) }}">Next &rarr;</a>{% endif %}
 </nav>
 {% endif %}
 {% endmacro %}
