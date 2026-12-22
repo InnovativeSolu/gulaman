@@ -101,6 +101,17 @@ dl{display:grid;grid-template-columns:140px 1fr;gap:4px 12px;margin:16px 0}
 dt{color:var(--muted);font-size:.9375rem}
 dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .bal{font-weight:700;color:var(--accent2)}
+/* orders card under the calendar */
+.daycell[aria-current]{box-shadow:inset 0 0 0 3px var(--accent2)}
+.dayorders{margin-top:16px;padding:16px}
+.dayorders h2{margin:0 0 12px}
+.dayorders ul{list-style:none;margin:0;padding:0}
+.dayorders li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:12px;align-items:start;padding:12px 4px;border-top:1px solid var(--line)}
+.dayorders .when{font-size:.875rem;line-height:1.5rem;font-variant-numeric:tabular-nums}
+.dayorders .what{overflow-wrap:anywhere;color:var(--muted);font-size:.9375rem}
+.dayorders .what a{color:var(--ink);font-size:1rem}
+.dayorders .more{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;padding-top:12px;border-top:1px solid var(--line)}
+.dayorders .more a{display:inline-flex;align-items:center;min-height:44px}
 .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.8125rem;text-transform:capitalize}
 .pill.pending{background:#fef9c3;color:#713f12}
 .pill.confirmed{background:#dbeafe;color:#1e3a8a}

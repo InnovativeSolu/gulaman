@@ -429,8 +429,13 @@ def form_order(old=None, old_lines=()):
 def home():
     return redirect(url_for("calendar_view"))
 
-def asked_month():
-    """?year= &month= as (year, month, a day in the previous month, a day in the next). Junk is this month."""
+def asked_month(day=None):
+    """?year= &month= as (year, month, a day in the previous month, a day in the next). Junk is this month.
+    day = a date whose month to use instead."""
+    if day:
+        year, month = day.year, day.month
+        return year, month, day.replace(day=1) - datetime.timedelta(days=1), \
+            (day.replace(day=28) + datetime.timedelta(days=10)).replace(day=1)
     today = local_today()
     try:
         year = int(request.args.get("year", today.year))
@@ -446,7 +451,15 @@ def asked_month():
 @app.route("/calendar")
 @login_required
 def calendar_view():
-    year, month, prev, nxt = asked_month()
+    """The month, and under it a card with orders: those of ?day=, or without one the next few still to deliver."""
+    today = local_today().isoformat()
+    try:
+        day = datetime.date.fromisoformat(request.args.get("day", ""))
+    except ValueError:
+        day = None
+    if day and not 1 < day.year < 9999:      # the months beside it would not exist
+        day = None
+    year, month, prev, nxt = asked_month(day)
     weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
     prefix = f"{year:04d}-{month:02d}-"
     rows = db().execute(
@@ -457,9 +470,18 @@ def calendar_view():
         # order_date is validated ISO; skip anything malformed rather than break the calendar
         with contextlib.suppress(ValueError, TypeError):
             counts[int(r["order_date"][8:10])] = r["c"]
+    # Fixed text only; the date goes in as a value.
+    where, order = ("order_date = %s", "") if day else (
+        "order_date >= %s AND (status IS NULL OR status NOT IN ('delivered', 'cancelled'))", "order_date, ")
+    on = day.isoformat() if day else today
+    # bandit B608 is a false positive below: where and order are the fixed texts above
+    count = db().execute("SELECT count(*) AS n FROM orders WHERE " + where, (on,)).fetchone()["n"]  # nosec B608
+    some = db().execute("SELECT * FROM orders WHERE " + where + " ORDER BY " + order  # nosec B608
+                        + "NULLIF(order_time, '') NULLS LAST, id LIMIT 5", (on,)).fetchall()
     return render_template("calendar.html", year=year, month=month,
                            month_name=calendar.month_name[month], weeks=weeks,
-                           counts=counts, prefix=prefix, today=local_today().isoformat(),
+                           counts=counts, prefix=prefix, today=today,
+                           day=day.isoformat() if day else "", orders=some, count=count,
                            prev=prev, nxt=nxt)
 
 # ---------- orders ----------

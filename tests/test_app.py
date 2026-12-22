@@ -820,9 +820,60 @@ def test_can_be_installed_on_a_phone(app):
 def test_calendar_day_opens_that_day(app, admin):
     _add(admin, customer_name="Ana", order_date="2026-12-10")
     _add(admin, customer_name="Ben", order_date="2026-12-11")
-    assert b'href="/orders?from=2026-12-10&amp;to=2026-12-10"' in admin.get("/calendar?year=2026&month=12").data
+    assert b'href="/calendar?day=2026-12-10"' in admin.get("/calendar?year=2026&month=12").data
+    assert b"See all" not in admin.get("/calendar?day=2026-12-10").data          # one order: the card has it already
+    for n in range(5):
+        _add(admin, customer_name=f"More {n}", order_date="2026-12-11")
+    assert b'href="/orders?from=2026-12-11&amp;to=2026-12-11"' in admin.get("/calendar?day=2026-12-11").data
     html = admin.get("/orders?from=2026-12-10&to=2026-12-10")
     assert _names(html) == ["Ana"] and b'href="/orders/new?date=2026-12-10"' in html.data
+
+
+def _card(resp):
+    """The orders card under the calendar: (heading, names, all of its text)."""
+    html = resp.get_data(as_text=True).split('<section class="card dayorders"')[1].split("</section>")[0]
+    names = re.findall(r'<a href="/orders/\d+(?:/edit)?">(.*?)</a>', html)
+    return re.search(r"<h2>(.*?)</h2>", html)[1], names, " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+def test_calendar_card_shows_the_day_tapped(app, admin, viewer):
+    for n in range(7):
+        _add(admin, customer_name=f"C{n}", order_date="2026-12-10", order_time=f"{17 - n:02}:00")
+    _add(admin, customer_name="No time", order_date="2026-12-11", order_time="")
+    _add(admin, customer_name="Early", order_date="2026-12-11", order_time="08:00")
+    r = admin.get("/calendar?day=2026-12-10")
+    title, names, text = _card(r)
+    assert title == "Orders on 12/10/2026" and names == ["C6", "C5", "C4", "C3", "C2"]          # by time, five at most
+    assert "11:00 AM" in text and "See all 7 orders" in text and "2 × Gulaman" in text
+    html = r.get_data(as_text=True)
+    assert "December 2026</h1>" in html and html.count('aria-current="date"') == 1
+    assert 'href="/orders/new?date=2026-12-10"' in html and 'href="/orders/1/edit"' not in html and "/orders/7/edit" in html
+    title, names, text = _card(viewer.get("/calendar?day=2026-12-11"))
+    assert names == ["Early", "No time"] and "See all" not in text and "New order" not in text
+    assert b'href="/orders/9"' in viewer.get("/calendar?day=2026-12-11").data                  # to read, not to edit
+    title, names, text = _card(admin.get("/calendar?day=2026-12-12"))
+    assert names == [] and "No orders on 12/12/2026" in text
+
+
+def test_calendar_card_starts_with_upcoming_orders(app, admin):
+    import datetime
+    assert "No upcoming orders" in _card(admin.get("/calendar"))[2]
+    today = app.local_today()
+    def on(days):
+        return (today + datetime.timedelta(days=days)).isoformat()
+    for name, days, time, status in [("Past", -1, "10:00", "pending"), ("Later", 3, "09:00", "pending"),
+                                     ("Tomorrow", 1, "", "confirmed"), ("Done", 0, "09:00", "delivered"),
+                                     ("Off", 0, "09:00", "cancelled"), ("Tonight", 0, "19:00", "pending"),
+                                     ("Noon", 0, "12:00", "pending"), ("Next", 40, "", "pending"), ("Last", 41, "", "pending")]:
+        _add(admin, customer_name=name, order_date=on(days), order_time=time)
+        with app.connect() as con:
+            con.execute("UPDATE orders SET status=%s WHERE customer_name=%s", (status, name))
+    title, names, text = _card(admin.get("/calendar"))
+    assert title == "Upcoming orders" and names == ["Noon", "Tonight", "Tomorrow", "Later", "Next"]
+    assert app.mdy(on(0)) in text and app.mdy(on(40)) in text
+    assert _card(admin.get("/calendar?year=2027&month=5"))[1] == names          # also while looking at another month
+    for junk in ("x", "2026-02-30", "0001-01-01", "9999-12-31", "2026-12-10' OR 1=1"):
+        assert admin.get("/calendar", query_string={"day": junk}).status_code == 200, junk
 
 
 def test_products_pages_save_only_the_page_shown(app, admin):

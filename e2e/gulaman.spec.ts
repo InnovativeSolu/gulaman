@@ -28,7 +28,8 @@ test.describe("admin", () => {
   test.use({ storageState: ".auth-admin.json" });
 
   test("calendar, lists, detail, forms", async ({ page }, info) => {
-    await page.goto(JAN);                                      await checkPage(page, info, "admin-calendar");
+    await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "admin-calendar");
+    await page.goto("/calendar?day=2031-05-06");               await checkPage(page, info, "admin-calendar-empty");
     await page.goto("/orders");                                await checkPage(page, info, "admin-orders");
     await page.goto("/orders?product=1&product=2&status=confirmed");
                                                                await checkPage(page, info, "admin-orders-filtered");
@@ -162,6 +163,25 @@ test.describe("admin", () => {
         if (!ids.size) html = "";
       }
     }
+  });
+
+  test("calendar: a tapped day shows its orders below, which open in the modal", async ({ page }) => {
+    await page.goto(JAN);
+    const card = page.locator(".dayorders"), modal = page.locator("#order-modal");
+    await expect(card.getByRole("heading")).toHaveText("Upcoming orders");
+    await page.locator(".daycell", { hasText: "8" }).first().click();
+    await expect(card.getByRole("heading")).toHaveText("Orders on 01/08/2027");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("January 2027");
+    await expect(page.locator(".daycell[aria-current=date] .dnum")).toHaveText("8");
+    await expect(card.getByRole("heading")).toBeInViewport();                           // no scrolling needed to see it
+    await expect(card.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
+    await card.locator(".when").first().click();                                         // anywhere on the order
+    await expect(modal.locator('[name="customer_name"]')).toHaveValue("Ana Reyes");
+    await modal.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await expect(card.getByRole("heading")).toHaveText("Orders on 01/08/2027");          // still the same day
+    await card.getByRole("link", { name: "+ New order" }).click();
+    await expect(page.locator('[name="order_date"]')).toHaveValue("2027-01-08");
   });
 
   test("analytics: months, and a day opens its orders", async ({ page }) => {
@@ -301,7 +321,7 @@ test.describe("viewer", () => {
   test.use({ storageState: ".auth-viewer.json" });
 
   test("pages without add, edit or delete", async ({ page }, info) => {
-    await page.goto(JAN);                                      await checkPage(page, info, "viewer-calendar");
+    await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "viewer-calendar");
     await page.goto("/orders");                                await checkPage(page, info, "viewer-orders");
     await page.goto("/orders/1");                              await checkPage(page, info, "viewer-detail", { mask: MASK });
     for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i, /analytics/i])

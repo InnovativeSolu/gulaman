@@ -279,10 +279,11 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   if (!modal || !modal.showModal) return;       // old browsers: the link opens the page itself
   var body = modal.querySelector(".modal-body"), list = document.querySelector(".listbox");
   // After a save the list comes back where it was, not at the top.
-  list.scrollTop = sessionStorage.getItem("listTop") || 0;
+  // (The calendar has a short list without a box of its own.)
+  if (list) list.scrollTop = sessionStorage.getItem("listTop") || 0;
   sessionStorage.removeItem("listTop");
   function refresh() {
-    sessionStorage.setItem("listTop", list.scrollTop);
+    if (list) sessionStorage.setItem("listTop", list.scrollTop);
     if (unsaved) sessionStorage.setItem("unsaved", unsaved);
     stepBack(function () { location.reload(); });
   }

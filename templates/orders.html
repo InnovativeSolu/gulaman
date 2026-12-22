@@ -63,10 +63,7 @@
 </table>
 </div>
 {{ pager('orders', page, last, filters) }}
-<dialog id="order-modal" aria-label="Order">
-  <button type="button" class="btn modal-close" data-close aria-label="Close">&times;</button>
-  <div class="modal-body"></div>
-</dialog>
+{% include "_order_modal.html" %}
 {% else %}
 <p class="empty-state">{% if day and filters|length == 2 %}No orders on {{ day|mdy }}.{% elif filters %}No orders match. <a href="{{ url_for('orders') }}">Show every order</a>{% else %}No orders yet.{% endif %}</p>
 {% endif %}
