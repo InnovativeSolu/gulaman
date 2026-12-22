@@ -34,6 +34,7 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/login`,
     reuseExistingServer: process.env.E2E_EXTERNAL_SERVER === "1",   // Docker runs reuse the host's server
     timeout: 60_000,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },   // lets start-server.sh stop its Postgres
   },
   projects,
 });
