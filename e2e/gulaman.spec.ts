@@ -306,7 +306,7 @@ test.describe("admin", () => {
     for (const name of ["price", "delivery_fee", "down_payment"]) {
       const field = page.locator(`[name="${name}"]`);
       if (name === "price") await field.fill("");
-      else { await expect(field, name).toHaveValue("0"); await field.click(); }                // the 0 is replaced, not added to
+      else { await expect(field, name).toHaveValue("0"); await (page.viewportSize()!.width < 600 ? field.tap() : field.click()); }                // the 0 is replaced, not added to
       await field.pressSequentially("-1e5a00.5+0");
       await expect(field, name).toHaveValue("1500.50");
     }

@@ -213,6 +213,8 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 .activity .when{display:block;color:var(--muted);font-size:.875rem}
 .activity ul{margin:4px 0 0;padding-left:20px;color:var(--muted);font-size:.9375rem}
 @media (max-width:600px){header nav:has(a:nth-of-type(6)) a{padding:10px 2px;font-size:.8125rem}}
+/* six menu words on one row on a 360px phone */
+@media (max-width:380px){header nav:has(a:nth-of-type(6)){width:calc(100% + 16px);margin:0 -8px} header nav:has(a:nth-of-type(6)) a{padding:10px 0;font-size:.78rem}}
 /* orders list: the whole order is clickable */
 [data-order] a{color:inherit;font-weight:600;text-decoration:none}
 .js [data-order]{cursor:pointer}
