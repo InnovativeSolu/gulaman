@@ -692,10 +692,11 @@ def products_page(errors=(), new=None, rows=None):
     for e in errors:
         flash(e)
     page, last = page_of(db().execute("SELECT count(*) AS n FROM products").fetchone()["n"])
-    if rows is None:
+    typed = rows is not None
+    if not typed:
         rows = db().execute("SELECT * FROM products ORDER BY active DESC, lower(name) LIMIT %s OFFSET %s",
                             (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
-    return (render_template("products.html", products=rows, new=new or {}, page=page, last=last),
+    return (render_template("products.html", products=rows, new=new or {}, unsaved=typed, page=page, last=last),
             400 if errors else 200)
 
 @app.route("/products", methods=["GET", "POST"])

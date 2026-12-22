@@ -209,11 +209,11 @@ def test_saving_while_the_app_starts_elsewhere(app, admin):
     admin.post("/orders/new", data=ORDER)
     errors, stop = [], threading.Event()
     def starts():
-        while not stop.is_set():
-            try:
+        try:
+            while not stop.is_set():
                 app.init_db()
-            except Exception as e:
-                errors.append(repr(e))
+        except Exception as e:
+            errors.append(repr(e))
     app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
     t = threading.Thread(target=starts); t.start()
     try:

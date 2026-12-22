@@ -60,6 +60,24 @@ document.addEventListener("wheel", function (e) {
   if (e.target.type === "number" && e.target === document.activeElement) e.target.blur();
 }, { passive: true });
 
+// What a form holds, to notice changes that are not saved yet.
+function contents(form) { return new URLSearchParams(new FormData(form)).toString(); }
+
+// Products page: saving one of its two forms reloads the page, so ask before losing changes in the other.
+(function () {
+  var add = document.querySelector("form.product"), list = document.querySelector("form.products");
+  if (!add || !list) return;
+  function watch(form, other, question) {
+    var before = contents(other);
+    form.addEventListener("submit", function (e) {
+      var changed = "unsaved" in other.dataset || contents(other) !== before;
+      if (changed && !window.confirm(question)) { e.preventDefault(); e.stopPropagation(); }
+    });
+  }
+  watch(add, list, "Your product changes below are not saved yet. Add the new product and lose them?");
+  watch(list, add, "The new product above is not added yet. Save the changes and lose it?");
+})();
+
 // Phone fields: keep digits only and space them as 0917 434 9999 while typing or pasting (+63 becomes 0).
 // Convenience only; the server checks it again.
 document.addEventListener("input", function (e) {
@@ -157,8 +175,42 @@ document.addEventListener("submit", function (e) {
   function refresh() {
     sessionStorage.setItem("listTop", list.scrollTop);
     if (unsaved) sessionStorage.setItem("unsaved", unsaved);
-    location.reload();
+    stepBack(function () { location.reload(); });
   }
+  // Back closes the modal instead of leaving the list: opening it adds a step to the browser's history,
+  // closing it takes that step out again.
+  var goingBack = false, afterBack = null;
+  function atModal() { return !!(history.state && history.state.modal); }
+  function reveal() {
+    if (!modal.open) modal.showModal();
+    if (!atModal() && !goingBack) history.pushState({ modal: true }, "");
+  }
+  function stepBack(then) {
+    if (then) afterBack = then;
+    if (goingBack) return;
+    if (atModal()) { goingBack = true; history.back(); }
+    else if (afterBack) afterBack();
+  }
+  window.addEventListener("popstate", function () {
+    if (goingBack) {
+      goingBack = false;
+      if (afterBack) return afterBack();
+      if (modal.open) reveal();                // another order was opened meanwhile
+    } else if (modal.open && !atModal()) {
+      if (mayClose()) modal.close(); else reveal();
+    }
+  });
+  modal.addEventListener("close", function () { if (!modal.open) stepBack(); });
+  if (atModal()) stepBack();                   // the page was reloaded with the modal open
+  // Ask before throwing away what was typed. Not while saving: then it is on its way.
+  var before = null;
+  function mayClose() {
+    var form = body.querySelector("form.order");
+    return !form || form.sending || contents(form) === before || window.confirm("Close without saving your changes?");
+  }
+  modal.addEventListener("cancel", function (e) {                            // Escape
+    if (e.target === modal && !mayClose()) e.preventDefault();
+  });
   // An order that failed to save while another one was already open: said there and on the list.
   var unsaved = sessionStorage.getItem("unsaved") || "";
   sessionStorage.removeItem("unsaved");
@@ -170,13 +222,16 @@ document.addEventListener("submit", function (e) {
   }
   var opened = 0;       // counts openings, so a slow answer never replaces an order opened after it
   // Puts the messages and card of an order page in the modal. False if there is no card (an error page).
-  function show(html, url) {
+  // typed = the page holds something typed that is not saved.
+  function show(html, url, typed) {
     var page = new DOMParser().parseFromString(html, "text/html");
     if (!page.querySelector("main > .card")) return false;
     body.replaceChildren.apply(body, page.querySelectorAll("main > .flash, main > .card"));
     // A form without an action would post to the list page instead of the order's own page.
     body.querySelectorAll("form:not([action])").forEach(function (f) { f.setAttribute("action", url); });
-    setUpOrderForm(body.querySelector("form.order"));
+    var form = body.querySelector("form.order");
+    setUpOrderForm(form);
+    before = form && !typed ? contents(form) : null;
     modal.scrollTop = 0;
     return true;
   }
@@ -188,7 +243,7 @@ document.addEventListener("submit", function (e) {
     }
     body.replaceChildren(message("Loading…"));
     modal.removeAttribute("aria-busy");
-    modal.showModal();
+    reveal();
     // A redirect means the login has ended: reloading the list goes there.
     fetch(url, { redirect: "manual" }).then(function (r) {
       return r.type === "opaqueredirect" ? refresh() : r.text().then(answer);
@@ -197,7 +252,11 @@ document.addEventListener("submit", function (e) {
     });
   }
   document.addEventListener("click", function (e) {
-    if (e.target.closest("#order-modal [data-close]")) { e.preventDefault(); return modal.close(); }
+    if (e.target.closest("#order-modal [data-close]")) {
+      e.preventDefault();
+      if (mayClose()) modal.close();
+      return;
+    }
     var row = e.target.closest("[data-order]");
     // Leave new-tab clicks and text selection alone.
     if (!row || e.ctrlKey || e.metaKey || e.shiftKey || String(window.getSelection())) return;
@@ -215,7 +274,7 @@ document.addEventListener("submit", function (e) {
       if (mine !== opened) return tellUnsaved("Not saved: your changes to the order" + (name && " of " + name) +
                                               ". Open it and try again.");
       modal.removeAttribute("aria-busy");
-      if (!modal.open) modal.showModal();      // closed while saving: a failed save must still be seen
+      reveal();                                // closed while saving: a failed save must still be seen
       fill();
     }
     function failed(text, login) {
@@ -231,7 +290,7 @@ document.addEventListener("submit", function (e) {
       // Another order is open: refreshing now would throw away what was typed there.
       modal.addEventListener("close", refresh, { once: true });
     }, function (html, status) {
-      if (mine !== opened || !show(html, form.action)) failed(problem(status));
+      if (mine !== opened || !show(html, form.action, true)) failed(problem(status));
     }, failed);
   });
 })();

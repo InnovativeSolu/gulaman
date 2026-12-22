@@ -73,6 +73,87 @@ test.describe("admin", () => {
     await expect(row(page)).toContainText("confirmed");
   });
 
+  test("asks before closing with unsaved changes, and Back closes only the modal", async ({ page }) => {
+    await create(page);
+    const asked: string[] = [];
+    let answer = false;
+    page.on("dialog", d => { asked.push(d.message()); void (answer ? d.accept() : d.dismiss()); });
+    const note = modal(page).locator('[name="note"]');
+    const ways = { X: () => modal(page).getByRole("button", { name: "Close" }).click(),
+                   Cancel: () => modal(page).getByRole("link", { name: "Cancel" }).click(),
+                   Escape: () => page.keyboard.press("Escape"),
+                   Back: () => page.evaluate(() => history.back()) };
+    for (const [name, close] of Object.entries(ways)) {
+      asked.length = 0;
+      await openByRow(page);
+      await close();                                                            // nothing typed: no question
+      await expect(modal(page), name).toBeHidden();
+      expect(asked, name).toEqual([]);
+      await openByRow(page);
+      await note.fill("typed");
+      answer = false;
+      await close();
+      await expect.poll(() => asked.length, name).toBe(1);
+      await expect(modal(page), name).toBeVisible();
+      await expect(note, name).toHaveValue("typed");
+      answer = true;
+      await close();
+      await expect(modal(page), name).toBeHidden();
+      await expect(page, name).toHaveURL(new RegExp("/orders\\?q="));
+    }
+    await openByRow(page);                                                      // typed text shown again after a mistake
+    await modal(page).locator('[name="down_payment"]').fill("5000");
+    await save(page).click();
+    await expect(modal(page).locator(".flash")).toBeVisible();
+    asked.length = 0; answer = false;
+    await ways.X();
+    await expect.poll(() => asked.length).toBe(1);
+    await modal(page).locator('[name="down_payment"]').fill("5");
+    await save(page).click();
+    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await page.goBack();                                                        // no leftover steps: Back leaves the list
+    await expect(page).not.toHaveURL(/q=/);
+  });
+
+  test("reloading with an order open leaves no extra Back step", async ({ page }) => {
+    await page.goto("/calendar");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
+    await page.locator("[data-order] td").nth(3).click();
+    await expect(modal(page).locator("form.order")).toBeVisible();
+    await page.reload();
+    await expect(modal(page)).toBeHidden();
+    await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/calendar$/);
+  });
+
+  test("Products: asks before one form loses what is typed in the other", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("dialog", d => { asked.push(d.message()); void d.dismiss(); });
+    await page.goto("/products");
+    const price = page.getByRole("group", { name: "Gulaman" }).getByLabel("Price");
+    await price.fill("77");
+    await page.getByLabel("New product").fill("Leche flan");                     // taken, so nothing is ever added
+    await page.locator("form.card.product").getByLabel("Price").fill("5");
+    await page.getByRole("button", { name: "Add product" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect(asked).toEqual([expect.stringContaining("not saved yet"), expect.stringContaining("not added yet")]);
+    await expect(price).toHaveValue("77");
+    await page.getByLabel("New product").fill("");
+    await page.locator("form.card.product").getByLabel("Price").fill("");
+    await price.fill("0.001");
+    await page.evaluate(() => { document.querySelector<HTMLFormElement>("form.products")!.noValidate = true; });
+    await page.getByRole("button", { name: "Save changes" }).click();            // refused by the server, shown again
+    await expect(page.locator("main > .flash")).toBeVisible();
+    asked.length = 0;
+    await page.getByLabel("New product").fill("Leche flan");
+    await page.locator("form.card.product").getByLabel("Price").fill("5");
+    await page.getByRole("button", { name: "Add product" }).click();
+    expect(asked).toHaveLength(1);
+    await page.goto("/products");
+    await expect(price).toHaveValue("300.00");
+  });
+
   test("a mistake is shown in the modal and keeps what was typed", async ({ page }) => {
     await create(page);
     await openByRow(page);
@@ -109,6 +190,7 @@ test.describe("admin", () => {
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("this order no longer exists");
     await expect(modal(page).locator('[name="price"]')).toHaveValue("270");
+    page.once("dialog", d => d.accept());                                      // yes, close without saving
     await modal(page).getByRole("button", { name: "Close" }).click();
     await row(page).locator("td").nth(3).click();
     await expect(modal(page)).toContainText("could not be opened");
