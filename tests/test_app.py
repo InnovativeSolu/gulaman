@@ -153,7 +153,7 @@ def test_second_editor_is_told_the_order_changed(app, admin):
     r = admin.post("/orders/1/edit", data=second)
     html = r.get_data(as_text=True)
     assert r.status_code == 409 and "someone else changed this order" in html
-    assert "call first" in html and "Address: New street" in html and "9 × Gulaman" in html
+    assert "call first" in html and "Delivery address: New street" in html and "9 × Gulaman" in html
     assert (rows(app)[0]["address"], rows(app)[0]["note"]) == ("New street", "")
     r = admin.post("/orders/1/edit", data={**second, "seen": _hidden(r, "seen")})   # saving again is a choice
     assert r.status_code == 302 and rows(app)[0]["note"] == "call first"
@@ -728,8 +728,8 @@ def test_analytics_adds_up(app, admin):
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
     t = _stats(html)
     assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
-    assert t["Amounts by day, December"] == [["12/05/2026", "2", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00"]]
-    months = {r[0]: r[1:] for r in t["Amounts by month, 2026"]}
+    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00"]]
+    months = {r[0]: r[1:] for r in t["Sales by month, 2026"]}
     assert len(months) == 12 and months["December"] == ["3", "₱2,200.21"]
     assert months["November"] == ["1", "₱50.00"] and months["January"] == ["0", "₱0.00"]
     assert "<dd>₱2,250.21</dd>" in html                                    # the year
@@ -742,7 +742,7 @@ def test_analytics_empty_month_and_orders_from_before_products(app, admin):
         con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES "
                     "('Old', '2026-12-05', 'x', 900, NULL), ('No price', '2026-12-06', 'x', NULL, 'pending')")
     t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
-    assert t["Amounts by day, December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
+    assert t["Sales by day, December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
 
 
 def test_analytics_lists_have_pages(app, admin):
@@ -756,7 +756,7 @@ def test_analytics_lists_have_pages(app, admin):
     def page(qs):
         html = admin.get("/analytics?year=2026&month=12" + qs).get_data(as_text=True)
         t = _stats(html)
-        return html, [r[0] for r in t["Most ordered products"]], [r[0] for r in t["Amounts by day, December"]]
+        return html, [r[0] for r in t["Most ordered products"]], [r[0] for r in t["Sales by day, December"]]
     html, top, days = page("")
     assert top == [f"P{n:02}" for n in range(23, 13, -1)] and days == [f"12/{n:02}/2026" for n in range(1, 11)]
     assert html.count("Page 1 of 3") == 2 and "₱276.00" in html              # the totals still count every page
@@ -826,7 +826,7 @@ def test_calendar_day_opens_that_day(app, admin):
         _add(admin, customer_name=f"More {n}", order_date="2026-12-11")
     assert b'href="/orders?from=2026-12-11&amp;to=2026-12-11"' in admin.get("/calendar?day=2026-12-11").data
     html = admin.get("/orders?from=2026-12-10&to=2026-12-10")
-    assert _names(html) == ["Ana"] and b'href="/orders/new?date=2026-12-10"' in html.data
+    assert _names(html) == ["Ana"]
 
 
 def test_products_filter_says_what_is_ticked(app, admin):
@@ -914,6 +914,14 @@ def test_new_order_prefill_leaves_other_fields_empty(admin):
     assert "built-in method" not in html and "object at 0x" not in html
     assert '<textarea name="address" rows="2" maxlength="300"></textarea>' in html
     assert f'value="{datetime.date.today().isoformat()}"' in admin.get("/orders/new").data.decode()
+    assert 'name="delivery_fee" value="0"' in html and 'name="down_payment" value="0"' in html
+    assert "placeholder" not in html
+
+
+def test_new_orders_start_from_the_calendar_only(app, admin):
+    assert b"/orders/new" in admin.get("/calendar").data
+    for url in ("/orders", "/orders?from=2026-12-22&to=2026-12-22", "/products", "/analytics"):
+        assert b"/orders/new" not in admin.get(url).data, url
 
 
 def test_detail_keeps_line_breaks_escaped(app, admin):

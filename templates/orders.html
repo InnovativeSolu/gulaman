@@ -1,12 +1,7 @@
 {% extends "base.html" %}
 {% from "_pager.html" import pager %}
 {% block content %}
-<div class="pagehead">
-  <h1>Orders{% if day %} &mdash; {{ day|mdy }}{% endif %}</h1>
-  {% if session.get('role') == 'admin' %}
-  <a class="btn primary" href="{{ url_for('order_new', date=day or None) }}">+ New order{% if day %} this day{% endif %}</a>
-  {% endif %}
-</div>
+<h1>Orders{% if day %} &mdash; {{ day|mdy }}{% endif %}</h1>
 <form class="filters" method="get">
   <input type="search" name="q" maxlength="100" value="{{ q }}" placeholder="Customer or contact" aria-label="Search customer or contact" enterkeyhint="search">
   <details class="filterbox">

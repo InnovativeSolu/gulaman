@@ -33,7 +33,7 @@
 </section>
 
 <section class="card stats" id="days">
-  <h2>Amounts by day, {{ month_name }}</h2>
+  <h2>Sales by day, {{ month_name }}</h2>
   {% if daily %}
   <table>
     <thead><tr><th>Date</th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
@@ -47,7 +47,7 @@
 </section>
 
 <section class="card stats">
-  <h2>Amounts by month, {{ year }}</h2>
+  <h2>Sales by month, {{ year }}</h2>
   <table>
     <thead><tr><th>Month</th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
     <tbody>{% for m in monthly %}

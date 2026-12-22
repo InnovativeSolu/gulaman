@@ -38,8 +38,6 @@ button,.btn{display:inline-flex;align-items:center;justify-content:center;min-he
 button:hover,.btn:hover{filter:brightness(.95)}
 .actions{display:flex;gap:12px;align-items:center;margin-top:16px;flex-wrap:wrap}
 .actions form{margin:0}
-.pagehead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
-.pagehead h1{margin:0}
 .filters{display:flex;gap:8px;margin-bottom:16px;position:relative}
 .filters input[type=search]{flex:1;min-width:0;margin:0}
 .filterbox>summary{gap:8px;list-style:none;white-space:nowrap}

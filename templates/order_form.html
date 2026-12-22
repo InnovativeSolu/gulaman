@@ -20,8 +20,8 @@
   {% else %}
   <form method="post" class="order">
     <label>Customer name* <input name="customer_name" maxlength="100" value="{{ o['customer_name'] or '' }}" required></label>
-    <label>Contact number* <input name="contact" type="tel" inputmode="tel" autocomplete="off" maxlength="25" placeholder="0917 434 9999" pattern="09[0-9]{2} ?[0-9]{3} ?[0-9]{4}" title="11-digit mobile number, e.g. 0917 434 9999" value="{{ o['contact'] or '' }}" required></label>
-    <label>Address <textarea name="address" rows="2" maxlength="300">{{ o['address'] or '' }}</textarea></label>
+    <label>Contact number* <input name="contact" type="tel" inputmode="tel" autocomplete="off" maxlength="25" pattern="09[0-9]{2} ?[0-9]{3} ?[0-9]{4}" title="11-digit mobile number, e.g. 0917 434 9999" value="{{ o['contact'] or '' }}" required></label>
+    <label>Delivery address <textarea name="address" rows="2" maxlength="300">{{ o['address'] or '' }}</textarea></label>
     <div class="row">
       <label>Date* <input type="date" name="order_date" value="{{ o['order_date'] or '' }}" required></label>
       <label>Delivery time <input type="time" name="order_time" value="{{ o['order_time'] or '' }}"></label>

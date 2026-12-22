@@ -315,6 +315,7 @@ PHONE_CHARS = re.compile(r"[0-9+()\- ]+")
 # Plain amounts only: Decimal() alone would also read "1e5" as 100,000.
 AMOUNT = re.compile(r"[0-9]+(\.[0-9]{0,2})?|\.[0-9]{1,2}")
 LIMITS = {"customer_name": 100, "address": 300, "note": 2000}
+LIMIT_NAMES = {"customer_name": "Customer name", "address": "Delivery address", "note": "Note"}
 MAX_AMOUNT = 10_000_000
 MAX_QTY = 10_000
 MAX_LINES = 50
@@ -374,7 +375,7 @@ def form_order(old=None, old_lines=()):
         errors.append("Customer and date are required.")
     for k, n in LIMITS.items():
         if len(d[k]) > n:
-            errors.append(f"{k.replace('_', ' ').capitalize()} is too long (max {n} characters).")
+            errors.append(f"{LIMIT_NAMES[k]} is too long (max {n} characters).")
     mobile = parse_mobile(d["contact"])
     if mobile:
         d["contact"] = mobile
@@ -592,7 +593,7 @@ def fingerprint(o, lines):
 
 def saved_now(o, d):
     """What the saved order o has where the typed form d says something else."""
-    text = {"customer_name": "Customer", "contact": "Contact", "address": "Address", "order_date": "Date",
+    text = {"customer_name": "Customer", "contact": "Contact", "address": "Delivery address", "order_date": "Date",
             "order_time": "Time", "items": "Products", "note": "Note"}
     money = {"total": "Price", "delivery_fee": "Delivery fee", "down_payment": "Down payment"}
     shown = {"order_date": mdy, "order_time": ampm}
@@ -677,9 +678,9 @@ def order_new():
     except ValueError:
         pre = local_today()
     # Every form field present (empty): a dict missing "items" makes Jinja fall back to dict.items.
-    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items",
-                           "delivery_fee", "down_payment", "note"), "")
-    return show_form(blank | {"status": "pending", "order_date": pre.isoformat()}, [], form_id=secrets.token_hex(16))
+    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items", "note"), "")
+    return show_form(blank | {"status": "pending", "order_date": pre.isoformat(), "delivery_fee": 0, "down_payment": 0},
+                     [], form_id=secrets.token_hex(16))
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
 @login_required

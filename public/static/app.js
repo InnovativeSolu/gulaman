@@ -55,6 +55,13 @@ function problem(status) {
   return status === 404 ? "this order no longer exists." : "something went wrong. Try again.";
 }
 
+// A number box holding just 0 is selected when entered, so typing 50 gives 50 and not 050.
+document.addEventListener("focusin", function (e) {
+  var box = e.target;
+  if (box.type === "number" && !box.readOnly && box.value !== "" && Number(box.value) === 0)
+    setTimeout(function () { if (document.activeElement === box) box.select(); });      // after the tap itself
+});
+
 // Turning the mouse wheel over a number box must scroll the page, not change the number.
 document.addEventListener("wheel", function (e) {
   if (e.target.type === "number" && e.target === document.activeElement) e.target.blur();

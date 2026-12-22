@@ -6,7 +6,7 @@
      <span class="pill {{ o['status'] }}">{{ o['status'] }}</span></p>
   <dl>
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
-    <dt>Address</dt><dd>{{ o['address'] or '—' }}</dd>
+    <dt>Delivery address</dt><dd>{{ o['address'] or '—' }}</dd>
     <dt>Products</dt>
     {% if lines %}<dd><ul class="sold">{% for ln in lines %}<li>{{ ln['qty'] }} × {{ ln['product_name'] }} <span class="muted">at {{ ln['unit_price']|peso }}</span></li>{% endfor %}</ul></dd>
     {% else %}<dd>{{ o['items'] }}</dd>{% endif %}
