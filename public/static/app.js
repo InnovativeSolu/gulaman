@@ -18,3 +18,8 @@ document.addEventListener("input", function (e) {
   f.value = f.value.replace(bad, "");
   f.setSelectionRange(cursor, cursor);
 });
+
+// Money fields: number boxes also accept e, + and - (1e5 = 100,000), so refuse those keys.
+document.addEventListener("beforeinput", function (e) {
+  if (e.target.type === "number" && e.data && /[^0-9.,]/.test(e.data)) e.preventDefault();
+});

@@ -39,7 +39,7 @@ test.describe("admin", () => {
     await page.goto("/orders/new?date=2027-01-15");            await checkPage(page, info, "admin-new-form");
     await page.fill('[name="customer_name"]', "Test");
     await page.fill('[name="items"]', "x");
-    await page.fill('[name="total"]', "-5");
+    await page.locator('[name="total"]').evaluate((e: HTMLInputElement) => { e.value = "-5"; });
     await page.locator('[name="contact"]').evaluate((e: HTMLInputElement) => {           // test the SERVER rule:
       e.removeAttribute("pattern"); e.value = "call me maybe"; });                       // set past the typing filter
     await page.locator('form:has([name="items"])').evaluate((f: HTMLFormElement) => f.noValidate = true);
@@ -60,6 +60,15 @@ test.describe("admin", () => {
     await contact.evaluate((e: HTMLInputElement) => e.setSelectionRange(5, 5));
     await contact.pressSequentially("1b23 ");                   // the cursor stays put when fixing the middle
     await expect(contact).toHaveValue("0917 123 4567");
+  });
+
+  test("money fields ignore letters and signs while typing", async ({ page }) => {
+    await page.goto("/orders/new");
+    for (const name of ["total", "delivery_fee", "down_payment"]) {
+      const field = page.locator(`[name="${name}"]`);
+      await field.pressSequentially("-1e5a00.5+0");
+      await expect(field, name).toHaveValue("1500.50");
+    }
   });
 
   test("create, edit, delete an order", async ({ page }) => {

@@ -253,6 +253,8 @@ def order_balance(o):
 app.jinja_env.globals["balance"] = order_balance
 
 PHONE_CHARS = re.compile(r"[0-9+()\- ]+")
+# Plain amounts only: float() alone would also read "1e5" as 100,000.
+AMOUNT = re.compile(r"[0-9]+(\.[0-9]{0,2})?|\.[0-9]{1,2}")
 LIMITS = {"customer_name": 100, "contact": 30, "items": 2000, "note": 2000}
 MAX_AMOUNT = 10_000_000
 
@@ -295,6 +297,8 @@ def form_order():
     for k, label in labels.items():
         raw = f.get(k, "").strip()
         try:
+            if raw and not AMOUNT.fullmatch(raw):
+                raise ValueError
             v = float(raw or 0)
             if not math.isfinite(v) or v < 0 or v > MAX_AMOUNT:
                 raise ValueError

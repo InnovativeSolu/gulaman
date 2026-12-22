@@ -69,6 +69,7 @@ def test_calendar_bad_input(admin, qs):
 @pytest.mark.parametrize("field,value", [
     ("order_date", "garbage"), ("order_date", "2323-12-31"),
     ("down_payment", "-500"), ("total", "inf"), ("total", "nan"), ("total", "abc"),
+    ("total", "1e5"), ("total", "1_000"), ("delivery_fee", "+50"), ("total", "٣٠٠"), ("total", "1.505"),
     ("down_payment", "1000"), ("order_time", "25:99"), ("status", "hacked"),
     ("customer_name", "x" * 101),
     ("contact", "call me"), ("contact", "0917abc4567"), ("contact", "12345"),
@@ -84,6 +85,12 @@ def test_rejects_bad_order(app, admin, field, value):
 def test_accepts_phone_formats(app, admin, value):
     r = admin.post("/orders/new", data={**ORDER, "contact": value})
     assert r.status_code == 302 and rows(app)[0]["contact"] == value
+
+
+@pytest.mark.parametrize("value,saved", [("", 0), ("600", 600), ("1500.5", 1500.5), ("1500.50", 1500.5), ("600.", 600)])
+def test_accepts_plain_amounts(app, admin, value, saved):
+    r = admin.post("/orders/new", data={**ORDER, "total": value, "down_payment": ""})
+    assert r.status_code == 302 and rows(app)[0]["total"] == saved
 
 
 def test_edit_rejects_bad_order(app, admin):
