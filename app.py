@@ -80,6 +80,12 @@ def _same_origin_posts():
         if origin and not host_rewritten and urlparse(origin).netloc != request.host:
             abort(403)
 
+@app.before_request
+def _no_null_bytes():
+    # Postgres text can't hold them (it raises, so a 500) and no real input contains them.
+    if any("\0" in v for d in (request.args, request.form) for v in d.values()):
+        abort(400)
+
 CSP = ("default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
        "form-action 'self'; base-uri 'none'; object-src 'none'")
 
