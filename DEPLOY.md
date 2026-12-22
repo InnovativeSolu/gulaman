@@ -35,9 +35,13 @@ npx vercel env add GULAMAN_ADMIN_PW production
 npx vercel env add GULAMAN_VIEWER_PW production
 npx vercel --prod                 # prints the live https://….vercel.app address
 ```
-Then in the Vercel dashboard: **Project → Settings → Functions → Function Region**: choose
-**Singapore (sin1)** to sit next to the Neon database, and redeploy (`npx vercel --prod`).
-(Not verified that Hobby allows changing this. If the option isn't there, it still works, just slower.)
+`vercel link` may offer to pull environment variables: say no (it would overwrite `.env.local`).
+`vercel.json` keeps the app in Singapore (`sin1`), next to the Neon database.
+
+**Live address: https://gulaman-express.vercel.app** (added 2026-12-22 with
+`npx vercel domains add gulaman-express.vercel.app gulaman`; it follows every production deploy).
+`gulaman-eight.vercel.app` is the address Vercel picked. `gulaman.vercel.app` is someone else's site:
+never type a password there.
 
 ## 4. Check it, then hand it over
 On your phone (mobile data): open the address, log in as admin, add/edit/delete a test order,
