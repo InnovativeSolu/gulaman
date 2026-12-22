@@ -19,7 +19,7 @@ import sys
 import psycopg
 from psycopg.rows import dict_row
 
-# In restore order: order_items points at the other two.
+# In restore order: order_items points at the other two. orders.form_id is left out: it only matters while saving.
 TABLES = {
     "products": ["id", "name", "price", "active"],
     "orders": ["id", "customer_name", "contact", "address", "order_date", "order_time", "items", "total",

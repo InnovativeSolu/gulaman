@@ -45,7 +45,8 @@
     </dl>
     <p class="hint js-only">Total = price + delivery fee − down payment</p>
     {% if not new %}
-    <input type="hidden" name="status_was" value="{{ request.form.get('status_was', o['status']) }}">
+    <input type="hidden" name="status_was" value="{{ status_was or '' }}">
+    <input type="hidden" name="seen" value="{{ seen or '' }}">
     <label>Status
       <select name="status">
         {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o['status'] == s }}>{{ s|capitalize }}</option>{% endfor %}
@@ -53,6 +54,7 @@
     </label>
     {% endif %}
     <label>Note <textarea name="note" rows="2" maxlength="2000">{{ o['note'] or '' }}</textarea></label>
+    {% if new %}<input type="hidden" name="form_id" value="{{ form_id }}">{% endif %}
     <div class="actions">
       <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
       <a class="btn" data-close href="{{ url_for('orders') if new else url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>

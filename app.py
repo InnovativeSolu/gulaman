@@ -2,9 +2,11 @@
 import calendar
 import contextlib
 import datetime
+import hashlib
 import hmac
 import os
 import re
+import secrets
 import sys
 from decimal import Decimal
 from functools import wraps
@@ -110,6 +112,11 @@ def _headers(resp):
     resp.headers["Referrer-Policy"] = "same-origin"
     if request.is_secure:
         resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    # Forms sent by app.js: a script can't see where a redirect goes, so name the page in a header.
+    if "X-Form" in request.headers and "Location" in resp.headers:
+        resp.headers["X-Location"] = resp.headers.pop("Location")
+        resp.status_code = 204
+        resp.set_data(b"")
     return resp
 
 # ---------- db ----------
@@ -145,8 +152,11 @@ CREATE TABLE IF NOT EXISTS orders (
     status        TEXT DEFAULT 'pending',
     created_at    TEXT
 );
+-- ALTER before the indexes: the other way round, a start and an edit can each wait for the other (deadlock).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS address TEXT,
+                   ADD COLUMN IF NOT EXISTS form_id TEXT;   -- one-time code of the "New order" form
 CREATE INDEX IF NOT EXISTS orders_date_idx ON orders (order_date);
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS address TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_form_id_idx ON orders (form_id);
 CREATE TABLE IF NOT EXISTS products (
     id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name   TEXT NOT NULL,
@@ -278,7 +288,7 @@ def _shown(parse, fmt):
             return v
     return show
 mdy = app.jinja_env.filters["mdy"] = _shown(datetime.date.fromisoformat, "%m/%d/%Y")
-app.jinja_env.filters["ampm"] = _shown(datetime.time.fromisoformat, "%-I:%M %p")
+ampm = app.jinja_env.filters["ampm"] = _shown(datetime.time.fromisoformat, "%-I:%M %p")
 app.jinja_env.filters["stamp"] = _shown(datetime.datetime.fromisoformat, "%m/%d/%Y %-I:%M %p")
 
 def order_balance(o):
@@ -509,9 +519,9 @@ def orders():
     return render_template("orders.html", orders=rows, statuses=STATUSES, products=products, ids=ids,
                            q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day, page=page, last=last)
 
-def get_order(oid):
-    """The order and its product lines, or a 404."""
-    o = db().execute("SELECT * FROM orders WHERE id=%s", (oid,)).fetchone()
+def get_order(oid, lock=False):
+    """The order and its product lines, or a 404. lock: nobody else can change it until this request ends."""
+    o = db().execute("SELECT * FROM orders WHERE id=%s" + (" FOR UPDATE" if lock else ""), (oid,)).fetchone()
     if not o:
         abort(404)
     return o, db().execute("SELECT * FROM order_items WHERE order_id=%s ORDER BY id", (oid,)).fetchall()
@@ -523,8 +533,27 @@ def save_lines(oid, lines):
             "VALUES (%s,%s,%s,%s,%s)",
             [(oid, ln["product_id"], ln["product_name"], ln["unit_price"], ln["qty"]) for ln in lines])
 
-def show_form(o, lines, old=None, old_lines=()):
-    """The order form. old = the saved order when editing."""
+def fingerprint(o, lines):
+    """Short code for what an order says, to notice that someone else changed it. The status has its own check."""
+    def money(v):
+        return f"{v or 0:.2f}"
+    said = [o[k] or "" for k in ("customer_name", "contact", "address", "order_date", "order_time", "note", "items")]
+    said += [money(o[k]) for k in ("total", "delivery_fee", "down_payment")]
+    said += [[ln["product_id"], money(ln["unit_price"]), ln["qty"]] for ln in lines]
+    return hashlib.sha256(repr(said).encode()).hexdigest()[:16]
+
+def saved_now(o, d):
+    """What the saved order o has where the typed form d says something else."""
+    text = {"customer_name": "Customer", "contact": "Contact", "address": "Address", "order_date": "Date",
+            "order_time": "Time", "items": "Products", "note": "Note"}
+    money = {"total": "Price", "delivery_fee": "Delivery fee", "down_payment": "Down payment"}
+    shown = {"order_date": mdy, "order_time": ampm}
+    parts = [f"{label}: {shown.get(k, str)(o[k]) if o[k] else 'empty'}"
+             for k, label in text.items() if (o[k] or "") != (d[k] or "")]
+    return "; ".join(parts + [f"{label}: {peso(o[k])}" for k, label in money.items() if (o[k] or 0) != d[k]])
+
+def show_form(o, lines, old=None, old_lines=(), **hidden):
+    """The order form. old = the saved order when editing. hidden = form_id, seen, status_was."""
     used = [ln["product_id"] for ln in old_lines]
     products = db().execute("SELECT * FROM products WHERE active OR id = ANY(%s) ORDER BY lower(name)",
                             (used,)).fetchall()
@@ -535,7 +564,7 @@ def show_form(o, lines, old=None, old_lines=()):
         lines = [{"product_id": only["id"] if only else "", "qty": 1,
                   "unit_price": only["price"] if only else ""}]
     return render_template("order_form.html", o=o, lines=lines, products=products, statuses=STATUSES,
-                           new=old is None, before_products=before_products)
+                           new=old is None, before_products=before_products, **hidden)
 
 @app.route("/orders/<int:oid>")
 @login_required
@@ -567,18 +596,31 @@ def order_status(oid):
 def order_new():
     if request.method == "POST":
         d, errors = form_order()
+        # Sending the same form again (slow or lost connection) must not add a second order.
+        form_id = request.form.get("form_id", "")
+        if not re.fullmatch(r"[0-9a-f]{32}", form_id):
+            form_id = None
         if errors:
             for e in errors:
                 flash(e)
-            return show_form(d, d["typed_lines"]), 400
-        oid = db().execute("""INSERT INTO orders
+            return show_form(d, d["typed_lines"], form_id=form_id or secrets.token_hex(16)), 400
+        row = db().execute("""INSERT INTO orders
             (customer_name,contact,address,order_date,order_time,items,total,delivery_fee,
-             down_payment,note,status,created_at)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+             down_payment,note,status,created_at,form_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (form_id) DO NOTHING RETURNING id""",
             (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
              d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
-             local_now().strftime("%Y-%m-%dT%H:%M"))).fetchone()["id"]
-        save_lines(oid, d["lines"])
+             local_now().strftime("%Y-%m-%dT%H:%M"), form_id)).fetchone()
+        if not row:
+            first = db().execute("SELECT id FROM orders WHERE form_id=%s", (form_id,)).fetchone()
+            o, lines = get_order(first["id"] if first else 0)
+            if fingerprint(o, lines) == fingerprint(d, d["lines"]):
+                flash("This order was already added.")
+                return redirect(url_for("orders"))
+            flash(f"Not added yet: this form already added an order for {o['customer_name']}. "
+                  "If this is another order, press Add order again.")
+            return show_form(d, d["typed_lines"], form_id=secrets.token_hex(16)), 409
+        save_lines(row["id"], d["lines"])
         db().commit()       # order and lines together, or neither
         flash("Order added.")
         return redirect(url_for("orders"))
@@ -589,35 +631,41 @@ def order_new():
     # Every form field present (empty): a dict missing "items" makes Jinja fall back to dict.items.
     blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items",
                            "delivery_fee", "down_payment", "note"), "")
-    return show_form(blank | {"status": "pending", "order_date": pre.isoformat()}, [])
+    return show_form(blank | {"status": "pending", "order_date": pre.isoformat()}, [], form_id=secrets.token_hex(16))
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
 @login_required
 @admin_required
 def order_edit(oid):
-    o, lines = get_order(oid)
-    if request.method == "POST":
-        d, errors = form_order(o, lines)
-        # Status left alone in the form: keep the current one, which a viewer may have moved meanwhile.
-        if d["status"] == request.form.get("status_was"):
-            d["status"] = o["status"]
-        if errors:
-            for e in errors:
-                flash(e)
-            return show_form(d, d["typed_lines"], o, lines), 400
-        # The UPDATE locks the order, so two people saving at once can't mix their product lines.
-        n = db().execute("""UPDATE orders SET customer_name=%s,contact=%s,address=%s,order_date=%s,
-            order_time=%s,items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
-            (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
-             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid)).rowcount
-        if n == 0:
-            abort(404)      # deleted by someone else in the meantime
-        db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
-        save_lines(oid, d["lines"])
-        db().commit()
-        flash("Order updated.")
-        return redirect(url_for("order_detail", oid=oid))
-    return show_form(o, lines, o, lines)
+    if request.method == "GET":
+        o, lines = get_order(oid)
+        return show_form(o, lines, o, lines, seen=fingerprint(o, lines), status_was=o["status"])
+    o, lines = get_order(oid, lock=True)
+    d, errors = form_order(o, lines)
+    seen, now, status_was = request.form.get("seen"), fingerprint(o, lines), request.form.get("status_was")
+    # Status left alone in the form: keep the current one, which a viewer may have moved meanwhile.
+    if d["status"] == status_was:
+        d["status"] = status_was = o["status"]
+    if errors:
+        for e in errors:
+            flash(e)
+        return show_form(d, d["typed_lines"], o, lines, seen=seen, status_was=status_was), 400
+    # Changed since this form was opened, and not by this very form being sent twice.
+    if seen and seen != now and fingerprint(d, d["lines"]) != now:
+        flash("Not saved: someone else changed this order while you had it open. What you typed is still here. "
+              "Saving again replaces their changes.")
+        if other := saved_now(o, d):
+            flash(f"The saved order now has: {other}")
+        return show_form(d, d["typed_lines"], o, lines, seen=now, status_was=status_was), 409
+    db().execute("""UPDATE orders SET customer_name=%s,contact=%s,address=%s,order_date=%s,
+        order_time=%s,items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
+        (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
+         d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
+    db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
+    save_lines(oid, d["lines"])
+    db().commit()
+    flash("Order updated.")
+    return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/<int:oid>/delete", methods=["POST"])
 @login_required

@@ -163,17 +163,78 @@ test.describe("admin", () => {
     }
   });
 
-  test("saving after the session ended goes to login and changes nothing", async ({ page, context, browser }) => {
+  test("a save that fails after another order was opened is still told", async ({ page, context }) => {
+    await create(page);
+    const url = "/orders?from=2027-01-08&to=2027-02-12";                          // Ana's order and this one
+    const ben = page.locator("[data-order]", { hasText: "Ben Santos" });
+    for (const [price, offline] of [["777", true], ["888", false]] as const) {
+      await page.goto(url);
+      await openByRow(page);
+      await modal(page).locator('[name="price"]').fill(price);
+      await page.route("**/orders/*/edit", async route => {
+        if (route.request().method() !== "POST") return route.continue();
+        await new Promise(r => setTimeout(r, 1000));
+        await (offline ? route.abort() : route.continue());
+      });
+      await save(page).click();
+      await expect(modal(page).getByRole("button", { name: "Saving…" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await ben.locator("td").nth(3).click();
+      await expect(modal(page).locator('[name="customer_name"]')).toHaveValue("Ben Santos");
+      if (offline) await expect(modal(page).locator(".flash")).toContainText(`Not saved: your changes to the order of ${NAME}.`);
+      else await page.waitForTimeout(1500);
+      await modal(page).getByRole("button", { name: "Close" }).click();
+      if (offline) await expect(page.locator("main > .flash")).toContainText("Not saved");
+      else await expect(row(page)).toContainText("₱888.00");                       // the list catches up
+      await page.unroute("**/orders/*/edit");
+    }
+  });
+
+  test("two people edit the same order: the second is told", async ({ page }) => {
+    await create(page);
+    const href = (await row(page).getByRole("link").getAttribute("href"))!;
+    await openByRow(page);
+    await modal(page).locator('[name="note"]').fill("my note");
+    await page.request.post(href, { form: { customer_name: NAME, contact: "09171234567", address: "New street", status: "pending",
+      order_date: "2027-02-12", product_id: 1, qty: 1, price: 100, delivery_fee: 0, down_payment: 0 } });
+    await save(page).click();
+    await expect(modal(page).locator(".flash")).toContainText("someone else changed this order");
+    await expect(modal(page).locator(".flash")).toContainText("Address: New street");
+    await expect(modal(page).locator('[name="note"]')).toHaveValue("my note");
+    await modal(page).locator('[name="address"]').fill("New street");
+    await save(page).click();
+    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+  });
+
+  test("the mouse wheel never changes a number", async ({ page }) => {
+    await create(page);
+    await openByRow(page);
+    for (const [name, value] of [["qty", "10"], ["price", "50"], ["delivery_fee", "20"]]) {
+      const box = modal(page).locator(`form.order [name="${name}"]`).first();
+      await box.fill(value);
+      await box.click();
+      for (const dy of [100, -100]) { await page.mouse.wheel(0, dy); await page.waitForTimeout(100); }
+      await expect(box).toHaveValue(value);
+    }
+  });
+
+  test("saving after the session ended says so and keeps what was typed", async ({ page, context, browser }) => {
     await create(page);
     const href = (await row(page).getByRole("link").getAttribute("href"))!;
     await openByRow(page);
     await modal(page).locator('[name="price"]').fill("999");
+    const cookies = await context.cookies();
     await context.clearCookies();
     await save(page).click();
-    await expect(page).toHaveURL(/\/login/);
+    await expect(modal(page).locator(".flash")).toContainText("your login has ended");
+    await expect(modal(page).getByRole("link", { name: "Log in again" })).toHaveAttribute("target", "_blank");
+    await expect(modal(page).locator('[name="price"]')).toHaveValue("999");
     const other = await browser.newContext({ storageState: ".auth-admin.json" });
     expect(await (await other.request.get(href)).text()).not.toContain("999.00");
     await other.close();
+    await context.addCookies(cookies);                          // logged in again: the same save works
+    await save(page).click();
+    await expect(row(page)).toContainText("₱999.00");
   });
 
   test("hostile text in the modal never runs", async ({ page }) => {

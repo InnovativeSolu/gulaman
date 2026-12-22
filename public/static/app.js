@@ -1,13 +1,64 @@
 // Form submits: ask first if marked data-confirm, and send only once (kept out of HTML for the CSP).
 document.addEventListener("submit", function (e) {
+  if (e.target.sending) return e.preventDefault();
   var msg = e.target.getAttribute("data-confirm");
   if (msg && !window.confirm(msg)) return e.preventDefault();
-  // A second tap on Save while the first is still sending would add the order twice.
+  if (sentByScript(e.target)) return;      // send() below keeps the lock until there is an answer
+  // A second tap while the first is still sending would do it twice.
   // The lock expires by itself, so a failed send can be retried.
   if (e.target.method !== "post") return;
   if (Date.now() - (e.target.sentAt || 0) < 10000) return e.preventDefault();
   e.target.sentAt = Date.now();
 });
+
+// The order form and everything in the order modal are sent by script, so nothing typed is lost when it fails.
+function sentByScript(form) {
+  return !!form.closest("#order-modal") || (form.matches("form.order") && !!window.fetch);
+}
+// Sends a form and shows "Saving…" until there is an answer. Then calls one of:
+// done(address) = it worked, page(html, status) = the page to show instead, failed(text) = nothing to show.
+function send(form, button, done, page, failed) {
+  var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 30000);
+  var data = new URLSearchParams(new FormData(form, button));      // before the button changes
+  var label = button && button.textContent;
+  form.sending = true;
+  if (button) button.textContent = button.classList.contains("danger") ? "Deleting…" : "Saving…";
+  function finish(call) {
+    clearTimeout(timer);
+    form.sending = false;
+    if (button) button.textContent = label;
+    call();
+  }
+  fetch(form.action, { method: "POST", body: data, headers: { "X-Form": "1" }, signal: stop.signal }).then(function (r) {
+    var to = r.headers.get("X-Location");
+    if (to && new URL(to, location).pathname === "/login")
+      return finish(function () { failed("your login has ended.", true); });
+    if (to) return finish(function () { done(to); });
+    return r.text().then(function (html) { finish(function () { page(html, r.status); }); });
+  }).catch(function () {
+    finish(function () { failed("no connection. Try again."); });
+  });
+}
+function message(text, login) {
+  var p = document.createElement("p");
+  p.className = "flash";
+  p.setAttribute("role", "alert");
+  p.textContent = text;
+  if (login) {
+    var a = document.createElement("a");
+    a.href = "/login"; a.target = "_blank"; a.textContent = "Log in again in a new tab";
+    p.append(" ", a, ", then come back here and save.");
+  }
+  return p;
+}
+function problem(status) {
+  return status === 404 ? "this order no longer exists." : "something went wrong. Try again.";
+}
+
+// Turning the mouse wheel over a number box must scroll the page, not change the number.
+document.addEventListener("wheel", function (e) {
+  if (e.target.type === "number" && e.target === document.activeElement) e.target.blur();
+}, { passive: true });
 
 // Phone fields: keep digits only and space them as 0917 434 9999 while typing or pasting (+63 becomes 0).
 // Convenience only; the server checks it again.
@@ -75,6 +126,25 @@ function setUpOrderForm(form) {
 }
 setUpOrderForm(document.querySelector("form.order"));
 
+// The order form on its own page (new order, or a browser without modals).
+document.addEventListener("submit", function (e) {
+  var form = e.target, main = form.closest("main");
+  if (e.defaultPrevented || !form.matches("form.order") || form.closest("#order-modal")) return;
+  e.preventDefault();
+  function failed(text, login) {
+    main.querySelectorAll(".flash").forEach(function (m) { m.remove(); });
+    main.prepend(message("Not saved: " + text, login));
+    window.scrollTo(0, 0);
+  }
+  send(form, e.submitter, function (to) { location.assign(to); }, function (html, status) {
+    var page = new DOMParser().parseFromString(html, "text/html");
+    if (!page.querySelector("form.order")) return failed(problem(status));
+    main.replaceChildren.apply(main, page.querySelector("main").childNodes);
+    setUpOrderForm(main.querySelector("form.order"));
+    window.scrollTo(0, 0);
+  }, failed);
+});
+
 // Orders list: a click anywhere on an order opens it in a modal (admin: to edit, viewer: to read).
 // The modal shows the order's normal page, so without JavaScript the link simply goes there.
 (function () {
@@ -86,16 +156,19 @@ setUpOrderForm(document.querySelector("form.order"));
   sessionStorage.removeItem("listTop");
   function refresh() {
     sessionStorage.setItem("listTop", list.scrollTop);
+    if (unsaved) sessionStorage.setItem("unsaved", unsaved);
     location.reload();
   }
-  var opened = 0;       // counts openings, so a slow answer never replaces an order opened after it
-  function message(text) {
-    var p = document.createElement("p");
-    p.className = "flash";
-    p.setAttribute("role", "alert");
-    p.textContent = text;
-    return p;
+  // An order that failed to save while another one was already open: said there and on the list.
+  var unsaved = sessionStorage.getItem("unsaved") || "";
+  sessionStorage.removeItem("unsaved");
+  if (unsaved) document.querySelector("main").prepend(message(unsaved));
+  function tellUnsaved(text) {
+    unsaved = text;
+    document.querySelector("main").prepend(message(text));
+    body.prepend(message(text));
   }
+  var opened = 0;       // counts openings, so a slow answer never replaces an order opened after it
   // Puts the messages and card of an order page in the modal. False if there is no card (an error page).
   function show(html, url) {
     var page = new DOMParser().parseFromString(html, "text/html");
@@ -136,34 +209,29 @@ setUpOrderForm(document.querySelector("form.order"));
     var form = e.target, mine = opened;
     if (e.defaultPrevented || !modal.contains(form)) return;
     e.preventDefault();
-    function failed(text) {
-      form.sentAt = 0;               // allow another try at once
-      body.querySelectorAll(".flash").forEach(function (m) { m.remove(); });
-      body.prepend(message(text));
-      modal.scrollTop = 0;
-    }
+    var name = form.elements.customer_name ? form.elements.customer_name.value : "";
+    // Runs fill() if this order is still the one in the modal. Otherwise another one was opened meanwhile.
     function answer(fill) {
-      if (mine !== opened) return;
+      if (mine !== opened) return tellUnsaved("Not saved: your changes to the order" + (name && " of " + name) +
+                                              ". Open it and try again.");
       modal.removeAttribute("aria-busy");
       if (!modal.open) modal.showModal();      // closed while saving: a failed save must still be seen
       fill();
     }
-    modal.setAttribute("aria-busy", "true");
-    fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form, e.submitter)), redirect: "manual" })
-      .then(function (r) {
-        if (r.type === "opaqueredirect") {
-          // Not while another order is being edited: that would throw away what was typed.
-          if (mine === opened || !modal.open) refresh();
-          return;
-        }
-        return r.text().then(function (html) {
-          answer(function () {
-            if (!show(html, form.action))
-              failed(r.status === 404 ? "Not saved: this order no longer exists." : "Not saved: something went wrong. Try again.");
-          });
-        });
-      }).catch(function () {
-        answer(function () { failed("Not saved: no connection. Try again."); });
+    function failed(text, login) {
+      answer(function () {
+        body.querySelectorAll(".flash").forEach(function (m) { m.remove(); });
+        body.prepend(message("Not saved: " + text, login));
+        modal.scrollTop = 0;
       });
+    }
+    modal.setAttribute("aria-busy", "true");
+    send(form, e.submitter, function () {
+      if (mine === opened || !modal.open) return refresh();
+      // Another order is open: refreshing now would throw away what was typed there.
+      modal.addEventListener("close", refresh, { once: true });
+    }, function (html, status) {
+      if (mine !== opened || !show(html, form.action)) failed(problem(status));
+    }, failed);
   });
 })();

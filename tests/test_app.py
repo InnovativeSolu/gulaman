@@ -111,12 +111,124 @@ def test_admin_save_keeps_a_status_a_viewer_moved_meanwhile(app, admin, viewer):
     assert b'name="status_was" value="pending"' in admin.get("/orders/1/edit").data
     viewer.post("/orders/1/status", data={"to": "confirmed"})
     old_screen = {**ORDER, "status": "pending", "status_was": "pending", "note": "call first"}
-    r = admin.post("/orders/1/edit", data={**old_screen, "price": "x"})         # an error keeps status_was too
-    assert r.status_code == 400 and b'name="status_was" value="pending"' in r.data
-    admin.post("/orders/1/edit", data=old_screen)
-    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("confirmed", "call first")
+    r = admin.post("/orders/1/edit", data={**old_screen, "price": "x"})         # shown again with the new status
+    assert r.status_code == 400 and _hidden(r, "status_was") == "confirmed"
+    assert b'value="confirmed" selected' in r.data
+    viewer.post("/orders/1/status", data={"to": "delivered"})                    # moved once more meanwhile
+    admin.post("/orders/1/edit", data={**old_screen, "status": "confirmed", "status_was": "confirmed"})
+    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("delivered", "call first")
+    r = admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "price": "x"})
+    assert _hidden(r, "status_was") == "pending"                                 # a chosen status stays chosen
     admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled"})    # a real change still counts
     assert rows(app)[0]["status"] == "cancelled"
+
+
+def test_status_set_at_the_same_moment_is_kept(app, admin, viewer, monkeypatch):
+    """The viewer's tap lands while the admin's save is being worked out."""
+    import threading
+    admin.post("/orders/new", data=ORDER)
+    real, taps = app.form_order, []
+    def slow(*a):
+        t = threading.Thread(target=lambda: viewer.post("/orders/1/status", data={"to": "confirmed"}))
+        t.start(); taps.append(t); t.join(.5)
+        return real(*a)
+    monkeypatch.setattr(app, "form_order", slow)
+    admin.post("/orders/1/edit", data={**ORDER, "note": "x", "status_was": "pending"})
+    taps[0].join()
+    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("confirmed", "x")
+
+
+def _hidden(resp, name):
+    return re.search(rf'name="{name}" value="([^"]*)"', resp.get_data(as_text=True))[1]
+
+
+def test_second_editor_is_told_the_order_changed(app, admin):
+    admin.post("/orders/new", data=ORDER)
+    seen = _hidden(admin.get("/orders/1/edit"), "seen")
+    first = {**ORDER, "address": "New street", "qty": "9", "seen": seen}
+    assert admin.post("/orders/1/edit", data=first).status_code == 302
+    second = {**ORDER, "note": "call first", "seen": seen}
+    r = admin.post("/orders/1/edit", data={**second, "price": "x"})              # a mistake does not hide it
+    assert r.status_code == 400 and _hidden(r, "seen") == seen
+    r = admin.post("/orders/1/edit", data=second)
+    html = r.get_data(as_text=True)
+    assert r.status_code == 409 and "someone else changed this order" in html
+    assert "call first" in html and "Address: New street" in html and "9 × Gulaman" in html
+    assert (rows(app)[0]["address"], rows(app)[0]["note"]) == ("New street", "")
+    r = admin.post("/orders/1/edit", data={**second, "seen": _hidden(r, "seen")})   # saving again is a choice
+    assert r.status_code == 302 and rows(app)[0]["note"] == "call first"
+
+
+def test_edit_sent_twice_is_not_a_conflict(app, admin, viewer):
+    admin.post("/orders/new", data=ORDER)
+    data = {**ORDER, "price": "250.5", "note": "a\r\nb", "seen": _hidden(admin.get("/orders/1/edit"), "seen")}
+    for _ in range(2):          # the first answer got lost, so the person tries again
+        assert admin.post("/orders/1/edit", data=data).status_code == 302
+    seen = _hidden(admin.get("/orders/1/edit"), "seen")
+    viewer.post("/orders/1/status", data={"to": "confirmed"})                    # a status step is not a conflict
+    assert admin.post("/orders/1/edit", data={**data, "note": "c", "seen": seen}).status_code == 302
+
+
+def test_new_order_sent_twice_is_added_once(app, admin):
+    form = {**ORDER, "form_id": _hidden(admin.get("/orders/new"), "form_id")}
+    assert form["form_id"] != _hidden(admin.get("/orders/new"), "form_id")
+    for _ in range(3):
+        assert admin.post("/orders/new", data=form).status_code == 302
+    assert len(rows(app)) == 1 and len(rows(app, "order_items")) == 1
+    assert "already added" in admin.get("/orders").get_data(as_text=True)
+    r = admin.post("/orders/new", data={**form, "customer_name": "Ben", "price": "x"})
+    assert _hidden(r, "form_id") == form["form_id"]                              # a mistake keeps the code
+    r = admin.post("/orders/new", data={**form, "customer_name": "Ben"})          # Back, then another order
+    assert r.status_code == 409 and b"already added an order for Ana" in r.data and b'value="Ben"' in r.data
+    admin.post("/orders/new", data={**form, "customer_name": "Ben", "form_id": _hidden(r, "form_id")})
+    assert [o["customer_name"] for o in rows(app)] == ["Ana", "Ben"]
+    for bad in ("", "x", "A" * 32, "0" * 33):                                     # odd codes: an ordinary order
+        assert admin.post("/orders/new", data={**ORDER, "form_id": bad}).status_code == 302
+    assert len(rows(app)) == 6
+
+
+def test_new_order_sent_twice_at_once_is_added_once(app, admin):
+    import threading
+    form = {**ORDER, "form_id": "a" * 32}
+    with admin.session_transaction() as s:
+        saved = dict(s)
+    codes = []
+    def send():
+        c = app.app.test_client()
+        with c.session_transaction() as s:
+            s.update(saved)
+        codes.append(c.post("/orders/new", data=form).status_code)
+    ts = [threading.Thread(target=send) for _ in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert codes == [302] * 8 and len(rows(app)) == 1
+
+
+def test_saving_while_the_app_starts_elsewhere(app, admin):
+    """A cold start runs SCHEMA; it must never block an edit for good (it did: a deadlock)."""
+    import threading
+    admin.post("/orders/new", data=ORDER)
+    errors, stop = [], threading.Event()
+    def starts():
+        while not stop.is_set():
+            try:
+                app.init_db()
+            except Exception as e:
+                errors.append(repr(e))
+    app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
+    t = threading.Thread(target=starts); t.start()
+    try:
+        codes = {admin.post("/orders/1/edit", data=ORDER).status_code for _ in range(200)}
+    finally:
+        stop.set(); t.join()
+    assert codes == {302} and errors == []
+
+
+def test_forms_sent_by_script_learn_where_to_go(app, admin):
+    r = admin.post("/orders/new", data=ORDER, headers={"X-Form": "1"})
+    assert (r.status_code, r.headers["X-Location"], r.data) == (204, "/orders", b"") and "Location" not in r.headers
+    assert b"Order added." in admin.get("/orders").data                          # the message is still to come
+    r = app.app.test_client().post("/orders/new", data=ORDER, headers={"X-Form": "1"})
+    assert (r.status_code, r.headers["X-Location"]) == (204, "/login") and len(rows(app)) == 1
 
 
 def test_edit_rejects_unknown_status(app, admin):
@@ -262,10 +374,11 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
     import importlib
     with app.connect() as con:
         con.execute("DROP TABLE order_items, products")
-        con.execute("ALTER TABLE orders DROP COLUMN address")
+        con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN IF EXISTS form_id")
         con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('Old', '2026-12-22', 'x', 5)")
     mod = importlib.reload(app)
     mod.init_db()                                             # and again: every cold start runs it
+    assert rows(mod)[0]["form_id"] is None
     assert rows(mod)[0]["customer_name"] == "Old" and rows(mod)[0]["address"] is None
     assert rows(mod, "products") == []
 

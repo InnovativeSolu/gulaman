@@ -51,6 +51,44 @@ test.describe("admin", () => {
     expect(await ids(page)).toHaveLength(1);
   });
 
+  test("a new order on a slow or lost connection: says Saving, keeps the form, and is added once", async ({ page, context }) => {
+    await fillNew(page);
+    await page.fill('[name="note"]', "gate 4");
+    let lost = true;
+    await page.route("**/orders/new*", async route => {
+      if (route.request().method() !== "POST" || !lost) return route.continue();
+      await route.fetch({ maxRedirects: 0 });                    // it is saved, but the answer gets lost
+      await new Promise(r => setTimeout(r, 500));
+      await route.abort();
+    });
+    await page.click(SAVE);
+    await expect(page.locator(SAVE)).toHaveText("Saving…");
+    await expect(page.locator("main > .flash")).toContainText("Not saved: no connection. Try again.");
+    await expect(page.locator(SAVE)).toHaveText("Add order");
+    await expect(page.locator('[name="note"]')).toHaveValue("gate 4");
+    lost = false;
+    await context.setOffline(true);
+    await page.click(SAVE);
+    await expect(page.locator(SAVE)).toHaveText("Add order");
+    await expect(page.locator('[name="note"]')).toHaveValue("gate 4");
+    await context.setOffline(false);
+    await page.click(SAVE);
+    await expect(page.locator("main > .flash")).toContainText("This order was already added.");
+    expect(await ids(page)).toHaveLength(1);
+  });
+
+  test("a mistake in a new order is shown and the form still works", async ({ page }) => {
+    await fillNew(page);
+    await page.fill('[name="down_payment"]', "5000");
+    await page.click(SAVE);
+    await expect(page.locator("main > .flash")).toContainText("Down payment is more than price + delivery fee.");
+    await page.fill('[name="down_payment"]', "20");
+    await expect(page.locator("#sum-total")).toHaveText("₱80.00");
+    await page.click(SAVE);
+    await expect(page.locator("main > .flash")).toContainText("Order added.");
+    expect(await ids(page)).toHaveLength(1);
+  });
+
   test("saving an order deleted in another tab does not bring it back", async ({ page }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
@@ -60,13 +98,14 @@ test.describe("admin", () => {
     expect(await ids(page)).toEqual([]);
   });
 
-  test("saving after the session is gone goes to login and changes nothing", async ({ page, context, browser }) => {
+  test("saving after the session is gone says so, keeps the form, and changes nothing", async ({ page, context, browser }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
     await page.fill('[name="price"]', "999");
     await context.clearCookies();
     await page.click(SAVE);
-    await expect(page).toHaveURL(/\/login/);
+    await expect(page.locator("main > .flash")).toContainText("your login has ended");
+    await expect(page.locator('[name="price"]')).toHaveValue("999");
     const other = await browser.newContext({ storageState: ".auth-admin.json" });
     expect(await (await other.request.get(`/orders/${id}`)).text()).not.toContain("999.00");
     await other.close();
