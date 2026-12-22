@@ -70,6 +70,7 @@ test.describe("admin", () => {
     };
     const day = (d: string) => page.locator(".days").getByRole("button", { name: d, exact: true });
     await open();
+    await expect(page.locator(".filterpanel .part")).toHaveText(["Delivery date", "Status", "Products"]);   // each part has a label
     await expect(page.getByRole("button", { name: "Any day" })).toBeHidden();
     await go("January 2027");
     await expect(page.locator(".days button")).toHaveCount(31);

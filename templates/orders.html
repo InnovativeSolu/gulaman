@@ -13,17 +13,18 @@
     <summary class="btn"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Filters{% if shown %} <span class="count" aria-label="{{ shown|length }} on">{{ shown|length }}</span>{% endif %}</summary>
     <div class="card filterpanel">
       {# app.js turns the two date boxes into one calendar; without JavaScript the boxes stay. #}
-      <div class="range" data-today="{{ today }}">
+      <h2 class="part" id="part-date">Delivery date</h2>
+      <div class="range" role="group" aria-labelledby="part-date" data-today="{{ today }}">
         <label>From <input type="date" name="from" value="{{ start }}"></label>
         <label>To <input type="date" name="to" value="{{ end }}"></label>
       </div>
-      <label>Status
-        <select name="status">
-          <option value="">All statuses</option>
-          {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s|capitalize }}</option>{% endfor %}
-        </select>
-      </label>
+      <h2 class="part"><label for="f-status">Status</label></h2>
+      <select name="status" id="f-status">
+        <option value="">All statuses</option>
+        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s|capitalize }}</option>{% endfor %}
+      </select>
       {% if products %}
+      <h2 class="part">Products</h2>
       <div class="picks" role="group" aria-label="Products (an order with any of the ticked ones is shown)">
         {% for p in products %}<label class="check"><input type="checkbox" name="product" value="{{ p['id'] }}" {{ 'checked' if p['id'] in ids }}> {{ p['name'] }}{{ ' (hidden)' if not p['active'] }}</label>{% endfor %}
       </div>
