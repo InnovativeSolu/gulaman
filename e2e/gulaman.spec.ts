@@ -54,42 +54,76 @@ test.describe("admin", () => {
     expect((await page.request.get("/orders/999999")).status()).toBe(404);
   });
 
-  test("filters: typed and ticked, applied together, and cleared", async ({ page }) => {
+  test("filters: one button, one calendar for the days, applied together, and cleared", async ({ page }, info) => {
     const names = page.locator("[data-order] a");
     await page.goto("/orders");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Orders");
     await expect(names).toHaveText(["Carla Dizon-Villanueva de los Santos", "Ben Santos", "Ana Reyes"]);   // newest first
     await expect(page.locator(".totals")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Apply" })).toBeHidden();
+    const open = () => page.locator(".filterbox summary").click();
+    const go = async (month: string, label = "Next month") => {
+      for (let i = 0; i < 40 && !(await page.locator(".rangehead").innerText()).includes(month); i++)
+        await page.getByRole("button", { name: label }).click();
+      await expect(page.locator(".rangehead")).toContainText(month);
+    };
+    const day = (d: string) => page.locator(".days").getByRole("button", { name: d, exact: true });
+    await open();
+    await expect(page.getByRole("button", { name: "Any day" })).toBeHidden();
+    await go("January 2027");
+    await expect(page.locator(".days button")).toHaveCount(31);
+    const sunday = (await page.locator(".days span").first().boundingBox())!;
+    expect(Math.abs((await day("January 3, 2027").boundingBox())!.x - sunday.x)).toBeLessThan(2);     // Jan 3, 2027 is a Sunday
+    await day("January 22, 2027").click();
+    await day("January 8, 2027").click();                                                   // last day first: still a range
+    await expect(page.locator(".rangetext")).toContainText("01/08/2027 – 01/22/2027");
+    await expect(page.locator(".days .between")).toHaveCount(13);
+    await page.getByLabel("Status").selectOption("confirmed");
     await page.getByLabel("Gulaman").check();
     await page.getByLabel("Leche flan").check();
-    await page.getByLabel("From").pressSequentially("01082027");
-    await page.getByLabel("To", { exact: true }).pressSequentially("01082027");
+    await expect(page.getByRole("button", { name: "Apply" })).toBeInViewport({ ratio: 1 });   // no scrolling to find it
+    await checkPage(page, info, "admin-filters-open", { fullPage: false });
     await page.getByRole("button", { name: "Apply" }).click();
-    await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-08&product=1&product=2/);
+    await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-22&status=confirmed&product=1&product=2/);
+    await expect(names).toHaveText(["Ana Reyes"]);
+    await expect(page.locator(".shown")).toHaveText("Showing: 01/08/2027 – 01/22/2027 · Confirmed · Gulaman, Leche flan");
+    await expect(page.locator(".filterbox summary")).toContainText("3");
+    await open();                                                                      // opens on what is chosen
+    await expect(page.locator(".rangehead")).toContainText("January 2027");
+    await expect(page.locator(".days .picked")).toHaveText(["8", "22"]);
+    await page.getByLabel("Status").selectOption("");
+    await day("January 8, 2027").click();                                                   // one tap = one day
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-08/);
     await expect(names).toHaveText(["Ana Reyes", "Ben Santos"]);                         // one day: by time
     await expect(page.locator(".totals dt")).toHaveText(["Gulaman", "Leche flan"]);
     await expect(page.locator(".totals dd")).toHaveText(["4", "2"]);
-    const apply = (await page.getByRole("button", { name: "Apply" }).boundingBox())!;    // the box is below the buttons
-    const clear = (await page.getByRole("link", { name: "Clear" }).boundingBox())!;
-    const box = (await page.locator(".totals").boundingBox())!;
-    expect(clear.y).toBe(apply.y);
-    expect(box.y).toBeGreaterThanOrEqual(apply.y + apply.height);
+    await open();
+    await page.getByRole("button", { name: "Any day" }).click();
+    await expect(page.locator(".days .picked")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Apply" })).toBeHidden();
+    await open();
+    await page.locator("h1").click();                                                  // a tap outside closes it
+    await expect(page.getByRole("button", { name: "Apply" })).toBeHidden();
+    await open();
     await page.getByRole("link", { name: "Clear" }).click();
     await expect(names).toHaveCount(3);
+    await page.getByLabel("Search customer or contact").fill("ben");                   // Enter searches
+    await page.keyboard.press("Enter");
+    await expect(names).toHaveText(["Ben Santos"]);
   });
 
-  test("phone: the date filters are usable before the first product exists", async ({ page }) => {
-    test.skip(page.viewportSize()!.width > 600, "phone only");
-    for (const width of [390, 360]) {
-      await page.setViewportSize({ width, height: 800 });
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    test("the filters still work, with two date boxes", async ({ page }) => {
       await page.goto("/orders");
-      const before = await page.getByLabel("From").evaluate(e => e.clientWidth);
-      await page.evaluate(() => document.querySelector(".picks")!.remove());          // what the page has then
-      for (const name of ["From", "To"])
-        expect(await page.getByLabel(name, { exact: true }).evaluate(e => e.clientWidth), `${name} at ${width}`).toBeGreaterThan(100);
-      expect(await page.getByLabel("From").evaluate(e => e.clientWidth)).toBe(before);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    }
+      await page.locator(".filterbox summary").click();
+      await page.getByLabel("From").fill("2027-01-08");
+      await page.getByLabel("To", { exact: true }).fill("2027-01-08");
+      await page.getByRole("button", { name: "Apply" }).click();
+      await expect(page.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
+    });
   });
 
   test("phone: the first orders are on the screen without scrolling", async ({ page }) => {
@@ -113,7 +147,7 @@ test.describe("admin", () => {
       await checkPage(page, info, "admin-orders-paged");
       await page.getByRole("link", { name: /next/i }).click();
       await expect(page.locator("[data-order]")).toHaveCount(1);
-      await expect(page.getByLabel("Gulaman")).toBeChecked();                            // the filters are still there
+      await expect(page.locator(".shown")).toHaveText("Showing: Gulaman");                            // the filters are still there
       await page.locator("[data-order] td").nth(3).click();                              // saving comes back to page 2
       await page.locator("#order-modal").getByRole("button", { name: "Save changes" }).click();
       await expect(page.locator("main > .flash")).toContainText("Order updated.");

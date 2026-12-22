@@ -163,6 +163,95 @@ document.addEventListener("submit", function (e) {
   }, failed);
 });
 
+// Orders filters: one calendar for the first and last day, in place of the two date boxes (which are still sent).
+(function () {
+  var box = document.querySelector(".range"), panel = document.querySelector(".filterbox");
+  if (!box) return;
+  var from = box.querySelector('[name="from"]'), to = box.querySelector('[name="to"]');
+  var names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+               "November", "December"];
+  var start = (from.value || to.value || box.dataset.today).split("-");
+  var year = +start[0], month = +start[1] - 1, first = "";     // first = the first day tapped, waiting for the last
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (tag === "button") e.type = "button";
+    if (cls) e.className = cls;
+    e.textContent = text;
+    return e;
+  }
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function mdy(iso) { var p = iso.split("-"); return p[1] + "/" + p[2] + "/" + p[0]; }
+  var head = el("div", "", "rangehead"), days = el("div", "", "days"), foot = el("div", "", "rangetext");
+  var back = el("button", "←"), title = el("span", ""), next = el("button", "→");
+  var text = el("span", ""), any = el("button", "Any day");
+  back.setAttribute("aria-label", "Previous month");
+  next.setAttribute("aria-label", "Next month");
+  title.setAttribute("aria-live", "polite");
+  text.setAttribute("role", "status");
+  days.setAttribute("role", "group");
+  days.setAttribute("aria-label", "First and last day");
+  head.append(back, title, next);
+  foot.append(text, any);
+  box.append(head, days, foot);
+  function paint() {
+    var a = from.value, b = to.value;
+    days.querySelectorAll("button").forEach(function (d) {
+      var iso = d.dataset.day, picked = iso === a || iso === b;
+      d.classList.toggle("picked", picked);
+      d.classList.toggle("between", !picked && !!a && !!b && iso > a && iso < b);
+      d.setAttribute("aria-pressed", picked);
+    });
+    text.textContent = first ? mdy(first) + ". Tap another day for a range." :
+      !a && !b ? "Tap a day, or a first and last day." :
+      a === b ? mdy(a) : a && b ? mdy(a) + " – " + mdy(b) : a ? "From " + mdy(a) : "Until " + mdy(b);
+    any.hidden = !a && !b;
+  }
+  function draw() {
+    title.textContent = names[month] + " " + year;
+    days.replaceChildren();
+    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].forEach(function (d) { days.append(el("span", d)); });
+    var blanks = new Date(year, month, 1).getDay(), last = new Date(year, month + 1, 0).getDate();
+    for (var n = 1; n <= last; n++) {
+      var iso = year + "-" + two(month + 1) + "-" + two(n), d = el("button", n, iso === box.dataset.today ? "today" : "");
+      d.dataset.day = iso;
+      d.setAttribute("aria-label", names[month] + " " + n + ", " + year);
+      if (n === 1 && blanks) d.classList.add("after" + blanks);
+      days.append(d);
+    }
+    paint();
+  }
+  function move(by) {
+    var m = new Date(year, month + by, 1);
+    year = m.getFullYear(); month = m.getMonth();
+    draw();
+  }
+  back.addEventListener("click", function () { move(-1); });
+  next.addEventListener("click", function () { move(1); });
+  any.addEventListener("click", function () { 
+    from.value = to.value = first = "";
+    paint();
+    days.querySelector("button").focus();      // this button is now hidden
+  });
+  days.addEventListener("click", function (e) {
+    var day = e.target.dataset.day;
+    if (!day) return;
+    if (first) {                               // the second tap, in either order
+      from.value = day < first ? day : first;
+      to.value = day < first ? first : day;
+      first = "";
+    } else from.value = to.value = first = day;
+    paint();
+  });
+  draw();
+  // A tap outside or Escape closes the box.
+  document.addEventListener("click", function (e) { if (!panel.contains(e.target)) panel.open = false; });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !panel.open) return;
+    panel.open = false;
+    panel.querySelector("summary").focus();
+  });
+})();
+
 // Orders list: a click anywhere on an order opens it in a modal (admin: to edit, viewer: to read).
 // The modal shows the order's normal page, so without JavaScript the link simply goes there.
 (function () {

@@ -494,7 +494,7 @@ def orders():
     asked = request.args.getlist("product")
     chosen = [p for p in products if str(p["id"]) in asked]
     ids = [p["id"] for p in chosen]
-    products.sort(key=lambda p: p["id"] not in ids)     # ticked ones first: on a phone the row scrolls
+    products.sort(key=lambda p: p["id"] not in ids)     # ticked ones first: a long list scrolls
 
     where, args = "TRUE", []        # fixed text only; every value goes in args
     if start:
@@ -529,10 +529,19 @@ def orders():
             "SELECT product_id, SUM(qty) AS n FROM order_items JOIN orders ON orders.id = order_id "  # nosec B608
             "WHERE product_id = ANY(%s) AND " + where + live + " GROUP BY product_id", [ids, *args])}
         totals = [(p["name"], sums.get(p["id"], 0)) for p in chosen]
+    shown = []          # what the Filters button has on, in words
+    if start or end:
+        shown.append(mdy(start) if day else f"{mdy(start)} – {mdy(end)}" if start and end
+                     else f"From {mdy(start)}" if start else f"Until {mdy(end)}")
+    if status:
+        shown.append(status.capitalize())
+    if chosen:
+        shown.append(", ".join(p["name"] for p in chosen))
     filters = {k: v for k, v in (("q", search), ("from", start), ("to", end), ("status", status),
                                  ("product", ids)) if v}
     return render_template("orders.html", orders=rows, statuses=STATUSES, products=products, ids=ids,
-                           q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day, page=page, last=last)
+                           q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day,
+                           shown=shown, today=local_today().isoformat(), page=page, last=last)
 
 def get_order(oid, lock=False):
     """The order and its product lines, or a 404. lock: nobody else can change it until this request ends."""

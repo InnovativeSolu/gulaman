@@ -10,6 +10,7 @@
   --flash-bg:#3a2713;--flash-line:#7c4a1a;--danger-bg:#4c1d1d;--danger:#fca5a5;--empty:#211c18;
 }}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;font:16px/1.5 system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg)}
 a{color:var(--accent2)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -39,13 +40,39 @@ button:hover,.btn:hover{filter:brightness(.95)}
 .actions form{margin:0}
 .pagehead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .pagehead h1{margin:0}
-.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;align-items:center}
-.filters input,.filters select{width:auto;margin:0}
-.filters input[type=search]{flex:1;min-width:180px}
-.filters label{display:flex;align-items:center;gap:8px;margin:0}
-.picks{flex:1 1 400px;min-width:0;display:flex;flex-wrap:wrap;gap:8px;max-height:96px;overflow:auto}
-.picks label{padding:0 12px;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;background:var(--card);color:var(--ink);white-space:nowrap;cursor:pointer}
+.filters{display:flex;gap:8px;margin-bottom:16px;position:relative}
+.filters input[type=search]{flex:1;min-width:0;margin:0}
+.filterbox summary{gap:8px;list-style:none;white-space:nowrap}
+.filterbox summary::-webkit-details-marker{display:none}
+.count{min-width:24px;padding:0 6px;border-radius:12px;background:var(--accent);color:var(--accent-ink);font-size:.8125rem;line-height:24px;text-align:center}
+.filterpanel{position:absolute;z-index:2;top:100%;right:0;width:360px;max-width:100%;margin-top:8px;padding:16px;box-shadow:0 8px 24px rgb(0 0 0/.2);max-height:max(360px,calc(100vh - 250px));max-height:max(360px,calc(100dvh - 250px));overflow-y:auto}
+/* Apply and Clear stay in sight while the rest scrolls */
+.filterpanel .actions{position:sticky;bottom:-16px;margin:8px -16px -16px;padding:12px 16px;background:var(--card);border-top:1px solid var(--line)}
+.filterpanel label{margin:8px 0}
+.picks{display:flex;flex-wrap:wrap;gap:8px;max-height:148px;overflow:auto;margin-top:12px}
+.picks label{margin:0;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;color:var(--ink);cursor:pointer}
 .picks input:focus-visible{outline-offset:-3px}
+.shown{margin:-4px 0 16px;color:var(--muted);overflow-wrap:anywhere}
+/* one calendar for the first and last day */
+.js .range label{display:none}
+.rangehead{display:flex;align-items:center;justify-content:space-between;font-weight:600}
+.rangehead button,.days button{background:none;color:var(--ink);padding:0}
+.rangehead button{width:44px;font-size:1.25rem}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));row-gap:2px;text-align:center}
+.days span{color:var(--muted);font-size:.8125rem;line-height:24px}
+.days button{border-radius:0}
+.days button:hover{background:var(--hover);filter:none}
+.days .today{font-weight:700;text-decoration:underline}
+.days .between{background:var(--hi)}
+.days .picked{background:var(--accent);color:var(--accent-ink);border-radius:8px}
+.days .after1{grid-column:2}
+.days .after2{grid-column:3}
+.days .after3{grid-column:4}
+.days .after4{grid-column:5}
+.days .after5{grid-column:6}
+.days .after6{grid-column:7}
+.rangetext{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;margin:4px 0 0;font-size:.875rem}
+.rangetext button{background:none;color:var(--accent2);padding:0 8px;text-decoration:underline;white-space:nowrap}
 .totals{padding:12px 16px;margin-bottom:16px}
 .totals dl{margin:0;grid-template-columns:minmax(0,max-content) auto;justify-content:start;gap:4px 24px}
 .totals dt{color:var(--ink);overflow-wrap:anywhere}
@@ -85,11 +112,6 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
   .badge{float:none;display:block;width:fit-content;margin-top:2px}
   dl{grid-template-columns:110px 1fr}
   .who{display:none}
-  .filters input[type=search]{flex:1 1 100%}
-  .filters label:not(.check){flex:1 1 calc(50% - 4px);min-width:0}     /* From and To fill a line, also without products */
-  .filters input[type=date]{flex:1;width:0;padding:8px}
-  .filters select{flex:1;min-width:0}
-  .picks{flex-basis:100%;flex-wrap:nowrap}
   /* order list becomes stacked cards */
   .list thead{display:none}
   .list,.list tbody,.list tr,.list td{display:block}
