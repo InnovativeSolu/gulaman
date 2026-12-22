@@ -54,9 +54,15 @@
     <label>Note <textarea name="note" rows="2" maxlength="2000">{{ o['note'] or '' }}</textarea></label>
     <div class="actions">
       <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
-      <a class="btn" href="{{ url_for('orders') if new else url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>
+      <a class="btn" data-close href="{{ url_for('orders') if new else url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>
     </div>
   </form>
+  {% if not new %}
+  <form method="post" class="delete" action="{{ url_for('order_delete', oid=request.view_args['oid']) }}"
+        data-confirm="Delete this order? This cannot be undone.">
+    <button class="btn danger" type="submit">Delete order</button>
+  </form>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}

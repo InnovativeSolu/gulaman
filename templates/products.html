@@ -1,21 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Products</h1>
-<form method="post" class="card product">
-  <label>New product <input name="name" maxlength="60" value="{{ typed.get('name', '') }}" required></label>
-  <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0.01" name="price" value="{{ typed.get('price', '') }}" required></label>
+<form method="post" action="{{ url_for('products') }}" class="card product">
+  <label>New product <input name="name" maxlength="60" value="{{ new.get('name', '') }}" required></label>
+  <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0.01" name="price" value="{{ new.get('price', '') }}" required></label>
   <button type="submit">Add product</button>
 </form>
 {% if products %}
 <p class="muted">A new price applies to new orders only. Untick “Can be ordered” to hide a product from the order form.</p>
-{% for p in products %}
-<form method="post" class="card product{{ ' off' if not p['active'] }}" action="{{ url_for('product_edit', pid=p['id']) }}">
-  <label>Name <input name="name" maxlength="60" value="{{ p['name'] }}" required></label>
-  <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0.01" name="price" value="{{ p['price'] }}" required></label>
-  <label class="check"><input type="checkbox" name="active" {{ 'checked' if p['active'] }}> Can be ordered</label>
-  <button type="submit" class="btn" aria-label="Save {{ p['name'] }}">Save</button>
+<form method="post" action="{{ url_for('products_save') }}" class="products">
+  {% for p in products %}
+  <div class="card product{{ ' off' if not p['active'] }}" role="group" aria-label="{{ p['name'] }}">
+    <input type="hidden" name="id" value="{{ p['id'] }}">
+    <label>Name <input name="name" maxlength="60" value="{{ p['name'] }}" required></label>
+    <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0.01" name="price" value="{{ p['price'] }}" required></label>
+    <label class="check"><input type="checkbox" name="active" value="{{ p['id'] }}" {{ 'checked' if p['active'] }}> Can be ordered</label>
+  </div>
+  {% endfor %}
+  <button type="submit">Save changes</button>
 </form>
-{% endfor %}
 {% else %}
 <p class="empty-state">No products yet. Add the first one above, then it can be chosen in an order.</p>
 {% endif %}

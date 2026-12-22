@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-/** Screens for humans (and Claude) to actually look at: ~/sweng/reports/<project>/screens/ */
+/** Screens to actually look at: ~/sweng/reports/<project>/screens/ */
 const SCREENS = path.join(process.env.HOME ?? ".", "sweng", "reports",
   path.basename(path.resolve(__dirname, "..")), "screens");
 
@@ -18,8 +18,15 @@ export async function fillOrder(page: Page, name: string, price: string) {
   await page.fill('[name="down_payment"]', "0");
 }
 
+/** Address of an order's own page (on the list, a click opens the modal instead). */
+export async function orderPage(page: Page, name: string) {
+  await page.goto(`/orders?q=${encodeURIComponent(name)}`);
+  return (await page.getByRole("link", { name }).first().getAttribute("href"))!.replace(/\/edit$/, "");
+}
+
+/** fullPage: false = only what is on the screen, for the modal. */
 export async function checkPage(page: Page, info: TestInfo, name: string,
-                                opts: { mask?: string[] } = {}) {
+                                { mask: hide = [], fullPage = true }: { mask?: string[]; fullPage?: boolean } = {}) {
   await page.waitForLoadState("networkidle");
   // 1. no sideways scrolling (the classic phone-layout break)
   const overflow = await page.evaluate(() =>
@@ -40,9 +47,9 @@ export async function checkPage(page: Page, info: TestInfo, name: string,
     expect(small, `${name}: tap targets under 44px`).toEqual([]);
   }
   // 4. a screenshot to look at, and 5. comparison with the approved baseline
-  const mask = (opts.mask ?? []).map(s => page.locator(s));
+  const mask = hide.map(s => page.locator(s));
   const dir = path.join(SCREENS, info.project.name);
   fs.mkdirSync(dir, { recursive: true });
-  await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true, mask });
-  await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true, mask });
+  await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage, mask });
+  await expect(page).toHaveScreenshot(`${name}.png`, { fullPage, mask });
 }

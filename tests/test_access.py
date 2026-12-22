@@ -28,14 +28,14 @@ ACCESS = {
     ("POST", "/orders/<int:oid>/delete"): ("login", "deny", "ok"),
     ("GET",  "/products"):               ("login", "deny", "ok"),
     ("POST", "/products"):               ("login", "deny", "ok"),
-    ("POST", "/products/<int:pid>"):     ("login", "deny", "ok"),
+    ("POST", "/products/save"):          ("login", "deny", "ok"),
 }
 ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
 # Valid form data, so a "deny" can only come from the permission check, never from validation.
 FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"},
          "/products": {"name": "Sago", "price": "50"},
-         "/products/<int:pid>": {"name": "Changed", "price": "1", "active": "on"}}
+         "/products/save": {"id": "1", "name": "Changed", "price": "1", "active": "1"}}
 CASES = [(m, r, role, want) for (m, r), wants in ACCESS.items()
          for role, want in zip(ROLES, wants, strict=True)]
 
@@ -64,7 +64,7 @@ def test_every_route_is_in_the_access_table(app):
 
 @pytest.mark.parametrize("method,rule,role,want", CASES)
 def test_access(app, clients, order_id, method, rule, role, want):
-    url = rule.replace("<int:oid>", str(order_id)).replace("<int:pid>", "1").replace("<path:filename>", "style.css")
+    url = rule.replace("<int:oid>", str(order_id)).replace("<path:filename>", "style.css")
     before = rows(app), rows(app, "products")
     r = clients[role].open(url, method=method, data=FORMS.get(rule))
     to_login = r.status_code == 302 and r.location.endswith("/login")
@@ -141,7 +141,7 @@ HOSTILE = ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "{{7*
 
 @pytest.mark.parametrize("text", HOSTILE)
 def test_hostile_text_is_stored_and_shown_as_plain_text(app, admin, text):
-    admin.post("/products/1", data={"name": text, "price": "300", "active": "on"})
+    admin.post("/products/save", data={"id": "1", "name": text, "price": "300", "active": "1"})
     admin.post("/orders/new", data={**ORDER, "customer_name": text, "address": text, "note": text})
     (o,) = rows(app)
     assert (o["customer_name"], o["address"], o["note"], o["items"]) == (text, text, text, f"2 × {text}")
@@ -177,6 +177,8 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
         got[f"form second {k}"] = admin.post("/orders/new", data={**ORDER, k: [ORDER[k], value]})
     for k in ("name", "price"):
         got[f"product {k}"] = admin.post("/products", data={"name": "Sago", "price": "50", k: value})
+    for k in ("id", "name", "price", "active"):
+        got[f"save {k}"] = admin.post("/products/save", data={"id": "1", "name": "Sago", "price": "50", k: value})
     assert {k: r.status_code for k, r in got.items() if r.status_code >= 500} == {}
 
 

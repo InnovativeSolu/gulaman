@@ -28,19 +28,16 @@ setup("log in and seed orders", async ({ browser }) => {
       customer_name: "Carla Dizon-Villanueva de los Santos", contact: "0917 812 3456", address: "Very long address line ".repeat(12),
       order_date: "2027-01-22", delivery_fee: "250.50", down_payment: "11050.50", note: "Paid in full" } },
   ];
-  for (const [name, price, shown] of [["Gulaman", "300", true], ["Leche flan", "600", true], ["Sago (summer only)", "80", false]] as const) {
+  for (const [name, price] of [["Gulaman", "300"], ["Leche flan", "600"], ["Sago (summer only)", "80"]]) {
     await admin.goto("/products");
     await admin.locator('form:has-text("New product") [name="name"]').fill(name);
     await admin.locator('form:has-text("New product") [name="price"]').fill(price);
     await admin.click('button:has-text("Add product")');
     await expect(admin.locator("body")).toContainText(`${name} added.`);
-    if (!shown) {
-      const row = admin.locator("form.product", { has: admin.getByRole("button", { name: `Save ${name}` }) });
-      await row.locator('[name="active"]').uncheck();
-      await row.getByRole("button").click();
-      await expect(admin.locator("body")).toContainText(`${name} saved.`);
-    }
   }
+  await admin.getByRole("group", { name: "Sago (summer only)" }).getByLabel("Can be ordered").uncheck();
+  await admin.getByRole("button", { name: "Save changes" }).click();
+  await expect(admin.locator("body")).toContainText("Products saved.");
   for (const o of orders) {
     await admin.goto("/orders/new");
     for (const [k, v] of Object.entries(o.fields)) await admin.fill(`[name="${k}"]`, v);
@@ -54,10 +51,10 @@ setup("log in and seed orders", async ({ browser }) => {
     if (o.status !== "pending") {                                     // new orders always start pending
       await admin.goto(`/orders?q=${encodeURIComponent(o.fields.customer_name)}`);
       await admin.getByRole("link", { name: o.fields.customer_name }).click();
-      await admin.getByRole("link", { name: "Edit" }).click();
-      await admin.selectOption('[name="status"]', o.status);
+      await admin.selectOption('form.order [name="status"]', o.status);          // not the list's status filter
       await admin.click('form.order button[type="submit"]');
       await expect(admin.locator("body")).toContainText("Order updated.");
+      await expect(admin.locator("[data-order]")).toContainText(o.status);
     }
   }
   const viewer = await (await browser.newContext()).newPage();

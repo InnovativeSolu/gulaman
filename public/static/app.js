@@ -32,11 +32,11 @@ document.addEventListener("beforeinput", function (e) {
   if (e.target.type === "number" && e.data && /[^0-9.,]/.test(e.data)) e.preventDefault();
 });
 
+document.documentElement.classList.add("js");
+
 // Order form: product rows, prices filled in from the product, and the running total.
 // The server works the total out again; this one is only for the person typing.
-(function () {
-  document.documentElement.classList.add("js");
-  var form = document.querySelector("form.order");
+function setUpOrderForm(form) {
   if (!form) return;
   var rows = form.querySelector("#lines"), sums = form.querySelector(".sums");
   var cents = function (v) { return Math.round((parseFloat(v) || 0) * 100); };
@@ -72,4 +72,98 @@ document.addEventListener("beforeinput", function (e) {
     update();
   });
   update();
+}
+setUpOrderForm(document.querySelector("form.order"));
+
+// Orders list: a click anywhere on an order opens it in a modal (admin: to edit, viewer: to read).
+// The modal shows the order's normal page, so without JavaScript the link simply goes there.
+(function () {
+  var modal = document.getElementById("order-modal");
+  if (!modal || !modal.showModal) return;       // old browsers: the link opens the page itself
+  var body = modal.querySelector(".modal-body"), list = document.querySelector(".listbox");
+  // After a save the list comes back where it was, not at the top.
+  list.scrollTop = sessionStorage.getItem("listTop") || 0;
+  sessionStorage.removeItem("listTop");
+  function refresh() {
+    sessionStorage.setItem("listTop", list.scrollTop);
+    location.reload();
+  }
+  var opened = 0;       // counts openings, so a slow answer never replaces an order opened after it
+  function message(text) {
+    var p = document.createElement("p");
+    p.className = "flash";
+    p.setAttribute("role", "alert");
+    p.textContent = text;
+    return p;
+  }
+  // Puts the messages and card of an order page in the modal. False if there is no card (an error page).
+  function show(html, url) {
+    var page = new DOMParser().parseFromString(html, "text/html");
+    if (!page.querySelector("main > .card")) return false;
+    body.replaceChildren.apply(body, page.querySelectorAll("main > .flash, main > .card"));
+    // A form without an action would post to the list page instead of the order's own page.
+    body.querySelectorAll("form:not([action])").forEach(function (f) { f.setAttribute("action", url); });
+    setUpOrderForm(body.querySelector("form.order"));
+    modal.scrollTop = 0;
+    return true;
+  }
+  function open(url) {
+    var mine = ++opened;
+    function answer(html) {
+      if (mine === opened && !show(html, url))
+        body.replaceChildren(message("This order could not be opened. It may have been deleted."));
+    }
+    body.replaceChildren(message("Loading…"));
+    modal.removeAttribute("aria-busy");
+    modal.showModal();
+    // A redirect means the login has ended: reloading the list goes there.
+    fetch(url, { redirect: "manual" }).then(function (r) {
+      return r.type === "opaqueredirect" ? refresh() : r.text().then(answer);
+    }).catch(function () {
+      if (mine === opened) body.replaceChildren(message("No connection. Close this and try again."));
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#order-modal [data-close]")) { e.preventDefault(); return modal.close(); }
+    var row = e.target.closest("[data-order]");
+    // Leave new-tab clicks and text selection alone.
+    if (!row || e.ctrlKey || e.metaKey || e.shiftKey || String(window.getSelection())) return;
+    e.preventDefault();
+    open(row.querySelector("a").href);
+  });
+  // Save and Delete inside the modal: success refreshes the list, mistakes are shown in the modal.
+  document.addEventListener("submit", function (e) {
+    var form = e.target, mine = opened;
+    if (e.defaultPrevented || !modal.contains(form)) return;
+    e.preventDefault();
+    function failed(text) {
+      form.sentAt = 0;               // allow another try at once
+      body.querySelectorAll(".flash").forEach(function (m) { m.remove(); });
+      body.prepend(message(text));
+      modal.scrollTop = 0;
+    }
+    function answer(fill) {
+      if (mine !== opened) return;
+      modal.removeAttribute("aria-busy");
+      if (!modal.open) modal.showModal();      // closed while saving: a failed save must still be seen
+      fill();
+    }
+    modal.setAttribute("aria-busy", "true");
+    fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)), redirect: "manual" })
+      .then(function (r) {
+        if (r.type === "opaqueredirect") {
+          // Not while another order is being edited: that would throw away what was typed.
+          if (mine === opened || !modal.open) refresh();
+          return;
+        }
+        return r.text().then(function (html) {
+          answer(function () {
+            if (!show(html, form.action))
+              failed(r.status === 404 ? "Not saved: this order no longer exists." : "Not saved: something went wrong. Try again.");
+          });
+        });
+      }).catch(function () {
+        answer(function () { failed("Not saved: no connection. Try again."); });
+      });
+  });
 })();

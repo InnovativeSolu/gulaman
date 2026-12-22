@@ -115,12 +115,29 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
   .line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
   .line-product{grid-column:1/-1}
   .product{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-  .product label:first-child{grid-column:1/-1}
+  .product label:first-of-type{grid-column:1/-1}
 }
 @media (max-width:600px){
-  .product .check+button{grid-column:1/-1}
+  /* the order cards scroll in their own box, so the filters stay in reach */
+  .listbox{max-height:65vh;max-height:65dvh;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--empty)}
+  .listbox .list tr:last-child{margin-bottom:0}
+  .products>button{width:100%}
   /* admin menu on one row */
   header{gap:0 16px}
   nav:not(.tabs){width:100%;gap:0;justify-content:space-between;font-size:.9375rem}
   nav:not(.tabs) a,nav button.linklike{padding:10px 4px;min-height:44px;display:inline-flex;align-items:center}
 }
+/* orders list: the whole order is clickable */
+[data-order] a{color:inherit;font-weight:600;text-decoration:none}
+.js [data-order]{cursor:pointer}
+.js [data-order]:hover{background:var(--hover)}
+form.delete{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
+/* order modal */
+dialog{width:min(720px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:0;overflow-y:auto;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
+dialog:not([open]){display:none}
+dialog::backdrop{background:rgb(0 0 0/.5)}
+html:has(dialog[open]){overflow:hidden}
+.modal-close{position:sticky;top:8px;float:right;margin:8px 8px 0 0;width:44px;padding:0;font-size:1.25rem;z-index:1}
+.modal-body>.card{border:0}
+dialog[aria-busy] .modal-body{opacity:.6}
+.modal-body>.flash{margin:16px 64px 0 16px}

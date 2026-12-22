@@ -174,7 +174,7 @@ def test_new_order_is_always_pending(app, admin):
 
 def test_price_change_and_rename_leave_old_orders_alone(app, admin):
     _add(admin)
-    admin.post("/products/1", data={"name": "Gulaman XL", "price": "500", "active": "on"})
+    admin.post("/products/save", data={"id": "1", "name": "Gulaman XL", "price": "500", "active": "1"})
     assert "2 × Gulaman <" in admin.get("/orders/1").get_data(as_text=True)
     assert 'name="price" value="300.00"' in admin.get("/orders/1/edit").get_data(as_text=True)
     admin.post("/orders/1/edit", data={**ORDER, "status": "confirmed"})
@@ -184,7 +184,7 @@ def test_price_change_and_rename_leave_old_orders_alone(app, admin):
 def test_hidden_product_only_on_orders_that_have_it(app, admin):
     _add(admin)
     add_product(admin, "Leche flan", "120")
-    admin.post("/products/1", data={"name": "Gulaman", "price": "300"})        # unticked = hidden
+    admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "300"})        # unticked = hidden
     assert "Gulaman</option>" not in admin.get("/orders/new").get_data(as_text=True)
     assert admin.post("/orders/new", data=ORDER).status_code == 400
     assert "Gulaman (hidden)</option>" in admin.get("/orders/1/edit").get_data(as_text=True)
@@ -201,9 +201,24 @@ def test_rejects_bad_product(app, admin, change):
 
 def test_product_rename_to_taken_name_and_missing_product(app, admin):
     add_product(admin, "Leche flan", "120")
-    r = admin.post("/products/2", data={"name": "GULAMAN", "price": "1", "active": "on"})
+    r = admin.post("/products/save", data={"id": "2", "name": "GULAMAN", "price": "1", "active": "2"})
     assert r.status_code == 400 and rows(app, "products")[1]["name"] == "Leche flan"
-    assert admin.post("/products/99", data={"name": "Sago", "price": "1"}).status_code == 404
+    assert admin.post("/products/save", data={"id": "99", "name": "Sago", "price": "1"}).status_code == 404
+    assert admin.post("/products/save", data={}).status_code == 400
+
+
+def test_one_save_changes_every_product_or_none(app, admin):
+    add_product(admin, "Leche flan", "120")
+    both = {"id": ["1", "2"], "name": ["Gulaman XL", "Flan"], "price": ["350", "130"], "active": ["2"]}
+    before = rows(app, "products")
+    r = admin.post("/products/save", data={**both, "price": ["350", "abc"]})
+    assert r.status_code == 400 and rows(app, "products") == before
+    assert b'value="Gulaman XL"' in r.data and b'value="abc"' in r.data         # typed values kept
+    assert admin.post("/products/save", data={**both, "id": ["1", "99"]}).status_code == 404
+    assert rows(app, "products") == before                                       # not half saved
+    assert admin.post("/products/save", data=both).status_code == 302
+    assert [(p["name"], p["price"], p["active"]) for p in rows(app, "products")] == [
+        ("Gulaman XL", 350, False), ("Flan", 130, True)]
 
 
 def test_new_order_without_products_points_to_products_page(app, admin):

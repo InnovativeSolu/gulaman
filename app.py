@@ -550,31 +550,22 @@ def order_delete(oid):
     return redirect(url_for("orders"))
 
 # ---------- products ----------
-def form_product():
-    errors = []
-    name = " ".join(request.form.get("name", "").split())
-    raw = request.form.get("price", "").strip()
+def clean_product(name, raw_price, errors):
+    name = " ".join(name.split())
     if not 1 <= len(name) <= 60:
         errors.append("Product name is required (max 60 characters).")
-    price = parse_amount(raw, "Price", errors)
+    price = parse_amount(raw_price.strip(), f"Price of {name[:60] or 'the product'}", errors)
     if price == 0:
-        errors.append("Price must be more than 0.")
-    return name, price, errors
+        errors.append(f"Price of {name[:60] or 'the product'} must be more than 0.")
+    return name, price
 
-def products_page(typed=None, code=200):
-    rows = db().execute("SELECT * FROM products ORDER BY active DESC, lower(name)").fetchall()
-    return render_template("products.html", products=rows, typed=typed or {}), code
-
-def save_product(sql, args, name):
-    """Run one INSERT/UPDATE. Returns the row count, or None if the name is taken."""
-    try:
-        n = db().execute(sql, args).rowcount
-        db().commit()
-        return n
-    except psycopg.errors.UniqueViolation:
-        db().rollback()
-        flash(f"There is already a product called {name}.")
-        return None
+def products_page(errors=(), new=None, rows=None):
+    """new / rows = what was typed, shown again after an error."""
+    for e in errors:
+        flash(e)
+    if rows is None:
+        rows = db().execute("SELECT * FROM products ORDER BY active DESC, lower(name)").fetchall()
+    return render_template("products.html", products=rows, new=new or {}), 400 if errors else 200
 
 @app.route("/products", methods=["GET", "POST"])
 @login_required
@@ -582,30 +573,45 @@ def save_product(sql, args, name):
 def products():
     if request.method == "GET":
         return products_page()
-    name, price, errors = form_product()
-    for e in errors:
-        flash(e)
-    if errors or save_product("INSERT INTO products (name, price) VALUES (%s, %s)", (name, price), name) is None:
-        return products_page(request.form, 400)
+    errors = []
+    name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), errors)
+    if not errors:
+        try:
+            db().execute("INSERT INTO products (name, price) VALUES (%s, %s)", (name, price))
+            db().commit()
+        except psycopg.errors.UniqueViolation:
+            db().rollback()
+            errors.append(f"There is already a product called {name}.")
+    if errors:
+        return products_page(errors, new=request.form)
     flash(f"{name} added.")
     return redirect(url_for("products"))
 
-@app.route("/products/<int:pid>", methods=["POST"])
+@app.route("/products/save", methods=["POST"])
 @login_required
 @admin_required
-def product_edit(pid):
-    name, price, errors = form_product()
-    for e in errors:
-        flash(e)
+def products_save():
+    """Save every product on the page at once: all of them, or none if one is wrong."""
+    f = request.form
+    shown = f.getlist("active")
+    typed = [{"id": i, "name": n, "price": p, "active": i in shown} for i, n, p in
+             zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), fillvalue="")]
+    if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
+        abort(400)
+    errors = []
+    clean = [(*clean_product(t["name"], t["price"], errors), t["active"], int(t["id"])) for t in typed]
+    if not errors:
+        try:
+            for row in clean:
+                if db().execute("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s", row).rowcount == 0:
+                    abort(404)
+            db().commit()
+        except psycopg.errors.UniqueViolation:
+            db().rollback()
+            errors.append("Two products can't have the same name.")
     if errors:
-        return products_page(code=400)
-    n = save_product("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s",
-                     (name, price, "active" in request.form, pid), name)
-    if n is None:
-        return products_page(code=400)
-    if n == 0:
-        abort(404)
-    flash(f"{name} saved.")
+        return products_page(errors, rows=typed)
+    flash("Products saved.")
     return redirect(url_for("products"))
 
 if __name__ == "__main__":

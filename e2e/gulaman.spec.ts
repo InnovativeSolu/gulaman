@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
 import { test, expect } from "@playwright/test";
-import { checkPage, fillOrder } from "./helpers";
+import { checkPage, fillOrder, orderPage } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -33,9 +33,7 @@ test.describe("admin", () => {
     await page.goto("/orders?when=past");                      await checkPage(page, info, "admin-orders-past-empty");
     await page.goto("/orders?q=nobody-matches-this");          await checkPage(page, info, "admin-search-empty");
     await page.goto("/orders?date=2027-01-08");                await checkPage(page, info, "admin-orders-day");
-    await page.goto("/orders?q=Carla");
-    await page.getByRole("link", { name: /Carla/ }).first().click();
-    await expect(page).toHaveURL(/\/orders\/\d+$/);            await checkPage(page, info, "admin-detail-long", { mask: MASK });
+    await page.goto("/orders/3");                              await checkPage(page, info, "admin-detail-long", { mask: MASK });
     await page.goto("/orders/1/edit");                         await checkPage(page, info, "admin-edit-form");
     await page.goto("/orders/new?date=2027-01-15");            await checkPage(page, info, "admin-new-form");
     await page.fill('[name="customer_name"]', "Test");
@@ -95,7 +93,7 @@ test.describe("admin", () => {
     await page.getByRole("button", { name: /remove this product/i }).last().click();
     await expect(page.locator(".line")).toHaveCount(2);
     await page.click('form.order button[type="submit"]');
-    await page.getByRole("link", { name }).first().click();
+    await page.goto(await orderPage(page, name));
     await expect(page.locator("dl")).toContainText("₱1,200.30");
     await expect(page.locator("dd.bal")).toHaveText("₱1,050.30");              // the server's own sum
     page.once("dialog", d => d.accept());
@@ -103,14 +101,13 @@ test.describe("admin", () => {
     await expect(page.locator("body")).toContainText("Order deleted.");
   });
 
-  test("create, edit, delete an order", async ({ page }) => {
+  test("create, edit, delete an order on its own page", async ({ page }) => {
     const name = `Flow ${test.info().project.name}`;
     await page.goto("/orders/new?date=2027-01-15");
     await fillOrder(page, name, "100");
     await page.click('form.order button[type="submit"]');
     await expect(page).toHaveURL(/\/orders/);                 // back on the list after saving
-    await page.getByRole("link", { name }).first().click();
-    await expect(page).toHaveURL(/\/orders\/\d+$/);
+    await page.goto(await orderPage(page, name));
     await page.getByRole("link", { name: /edit/i }).click();
     await page.fill('[name="price"]', "250");
     await page.click('form.order button[type="submit"]');
@@ -127,7 +124,7 @@ test.describe("viewer", () => {
   test("read-only pages and no write access", async ({ page }, info) => {
     await page.goto(JAN);                                      await checkPage(page, info, "viewer-calendar");
     await page.goto("/orders");                                await checkPage(page, info, "viewer-orders");
-    await page.getByRole("link", { name: "Ana Reyes" }).first().click();         await checkPage(page, info, "viewer-detail", { mask: MASK });
+    await page.goto("/orders/1");                              await checkPage(page, info, "viewer-detail", { mask: MASK });
     for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i])
       await expect(page.getByRole("link", { name: label }).or(page.getByRole("button", { name: label }))).toHaveCount(0);
     expect((await page.request.get("/orders/new")).status()).toBe(403);
