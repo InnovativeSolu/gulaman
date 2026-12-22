@@ -110,11 +110,7 @@ def test_copied_cookie_stops_working_after_logout(app, admin):
     assert thief.get("/orders").status_code == 302
 
 
-@pytest.mark.parametrize("name", [
-    "GULAMAN_SECRET",
-    pytest.param("GULAMAN_ADMIN_PW", marks=pytest.mark.xfail(
-        strict=True, reason="known gap: a new password alone does not end old sessions")),
-])
+@pytest.mark.parametrize("name", ["GULAMAN_SECRET", "GULAMAN_ADMIN_PW"])
 def test_changing_a_secret_ends_old_sessions(app, admin, monkeypatch, name):
     """After a lost phone, changing the password or the secret must lock that phone out."""
     import importlib
@@ -124,6 +120,15 @@ def test_changing_a_secret_ends_old_sessions(app, admin, monkeypatch, name):
     c = mod.app.test_client()
     c.set_cookie("session", old)
     assert c.get("/orders").status_code == 302
+
+
+def test_changing_one_password_keeps_the_other_role_logged_in(app, viewer, monkeypatch):
+    import importlib
+    old = viewer.get_cookie("session").value
+    monkeypatch.setenv("GULAMAN_ADMIN_PW", "a-brand-new-password")
+    c = importlib.reload(app).app.test_client()
+    c.set_cookie("session", old)
+    assert c.get("/orders").status_code == 200
 
 
 HOSTILE = ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "{{7*7}}", "'; DROP TABLE orders; --"]

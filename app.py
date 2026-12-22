@@ -56,6 +56,14 @@ USERS = {
     "viewer": {"pw": _required("GULAMAN_VIEWER_PW", 10), "role": "viewer"},
 }
 
+# Stored in each session: changing a password changes it, which ends that user's old logins.
+# Keyed with the secret because session contents are readable by the browser.
+def _pw_mark(pw):
+    return hmac.new(SECRET_KEY.encode(), pw.encode(), "sha256").hexdigest()[:32]
+
+for _u in USERS.values():
+    _u["mark"] = _pw_mark(_u["pw"])
+
 # On Vercel (VERCEL=1, set by the platform) HTTPS ends at Vercel's edge, which overwrites
 # X-Forwarded-For/-Proto, so trusting one proxy hop is safe. Cookies become Secure.
 BEHIND_PROXY = os.environ.get("VERCEL") == "1" or os.environ.get("GULAMAN_PROXY") == "1"
@@ -152,6 +160,13 @@ def init_db():
 init_db()   # once per cold start; CREATE ... IF NOT EXISTS is cheap
 
 # ---------- auth ----------
+@app.before_request
+def _drop_old_sessions():
+    if "user" in session:
+        acct = USERS.get(session["user"])
+        if not acct or session.get("mark") != acct["mark"]:
+            session.clear()
+
 def login_required(f):
     @wraps(f)
     def w(*a, **k):
@@ -214,6 +229,7 @@ def login():
             session.clear()
             session["user"] = u
             session["role"] = acct["role"]
+            session["mark"] = acct["mark"]
             return redirect(url_for("calendar_view"))
         _end_attempt(aid, failed=True)
         flash("Wrong username or password.")

@@ -53,5 +53,6 @@ log out, log in as viewer. Then delete the test orders and send your brother:
 - **Undo a bad deploy**: Vercel dashboard → Deployments → previous one → *Instant Rollback*
   (or `npx vercel rollback`).
 - **Change a password**: `npx vercel env rm GULAMAN_ADMIN_PW production`, `env add` again,
-  then `npx vercel --prod`. Changing `GULAMAN_SECRET` logs everyone out.
+  then `npx vercel --prod`. Once redeployed, every device signed in with the old password is logged
+  out (do this after a lost phone). Changing `GULAMAN_SECRET` logs everyone out.
 - First load after a quiet period can take a few seconds (both services sleep when idle).
