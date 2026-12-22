@@ -1,9 +1,9 @@
 // Accounts and the activity log. The accounts are made in gulaman.setup.ts; what changes here is put back.
 import { test, expect } from "@playwright/test";
-import { checkPage } from "./helpers";
+import { AUTH, checkPage } from "./helpers";
 
 const ANA = "ana.cruz", PW = `e2e-${ANA}-pass`;
-test.use({ storageState: ".auth-admin.json" });
+test.use({ storageState: AUTH.admin });
 
 test("a person logs in with their own account; turning it off or a new password logs them out", async ({ page, browser }, info) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } }), ana = await context.newPage();

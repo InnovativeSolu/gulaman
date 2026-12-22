@@ -13,6 +13,7 @@
   {% for p in products %}
   <div class="card product item{{ ' off' if not p['active'] }}" role="group" aria-label="{{ p['name'] }}">
     <input type="hidden" name="id" value="{{ p['id'] }}">
+    <input type="hidden" name="was" value="{{ p['was'] }}">
     <label>Name <input name="name" maxlength="60" value="{{ p['name'] }}" required></label>
     <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0.01" name="price" value="{{ p['price'] }}" required></label>
     <label class="check"><input type="checkbox" name="active" value="{{ p['id'] }}" {{ 'checked' if p['active'] }}> Can be ordered</label>

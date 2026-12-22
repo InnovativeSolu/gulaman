@@ -1,7 +1,7 @@
 // What someone would try by hand before launch: double clicks, stale tabs, expired sessions,
 // Back after logout, hostile text. Orders made here are deleted again (other specs compare screenshots).
 import { test, expect, type Page } from "@playwright/test";
-import { fillOrder } from "./helpers";
+import { AUTH, fillOrder, login } from "./helpers";
 
 const SAVE = 'form.order button[type="submit"]';
 const NAME = "Abuse check";
@@ -22,9 +22,9 @@ async function create(page: Page, name = NAME) {
 }
 
 test.describe("admin", () => {
-  test.use({ storageState: ".auth-admin.json" });
+  test.use({ storageState: AUTH.admin });
   test.afterEach(async ({ browser }) => {
-    const ctx = await browser.newContext({ storageState: ".auth-admin.json" });
+    const ctx = await browser.newContext({ storageState: AUTH.admin });
     const page = await ctx.newPage();
     for (const id of await ids(page)) await page.request.post(`/orders/${id}/delete`);
     expect(await ids(page)).toEqual([]);
@@ -106,7 +106,7 @@ test.describe("admin", () => {
     await page.click(SAVE);
     await expect(page.locator("main > .flash")).toContainText("your login has ended");
     await expect(page.locator('[name="qty"]')).toHaveValue("9");
-    const other = await browser.newContext({ storageState: ".auth-admin.json" });
+    const other = await browser.newContext({ storageState: AUTH.admin });
     expect(await (await other.request.get(`/orders/${id}`)).text()).not.toContain("900.00");
     await other.close();
   });
@@ -123,7 +123,9 @@ test.describe("admin", () => {
     expect(ran).toBe(false);
   });
 
-  test("Back after logout does not show the order", async ({ page }) => {
+  test("Back after logout does not show the order", async ({ page, context }) => {
+    await context.clearCookies();                              // a login of its own: logging out ends it for good
+    await login(page, "admin");
     const id = await create(page);
     await page.goto(`/orders/${id}`);
     await page.getByRole("button", { name: /logout/i }).click();

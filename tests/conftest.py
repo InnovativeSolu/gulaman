@@ -48,7 +48,7 @@ def app(pg_url, monkeypatch):
     import app as mod
     mod = importlib.reload(mod)            # runs init_db()
     with mod.connect() as con:
-        con.execute("TRUNCATE orders, order_items, products, login_failures, accounts, activity RESTART IDENTITY")
+        con.execute("TRUNCATE orders, order_items, products, login_failures, logins, accounts, activity RESTART IDENTITY")
         con.execute("INSERT INTO products (name, price) VALUES ('Gulaman', 300)")      # id 1
     mod.app.config["TESTING"] = True
     return mod

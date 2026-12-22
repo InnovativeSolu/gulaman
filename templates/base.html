@@ -24,7 +24,7 @@
     <a href="{{ url_for('analytics') }}">Analytics</a>
     <a href="{{ url_for('accounts') }}">Accounts</a>
     <a href="{{ url_for('activity') }}">Activity</a>{% endif %}
-    <span class="who">{{ session.get('user') }} ({{ session.get('role') }})</span>
+    <span class="who">{{ session.get('user') }}<span> ({{ session.get('role') }})</span></span>
     <form method="post" action="{{ url_for('logout') }}"><button class="linklike" type="submit">Logout</button></form>
   </nav>
   {% endif %}

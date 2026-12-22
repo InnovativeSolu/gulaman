@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
 import { test, expect } from "@playwright/test";
-import { checkPage, fillOrder, orderPage } from "./helpers";
+import { AUTH, login, checkPage, fillOrder, orderPage } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -25,7 +25,7 @@ test.describe("logged out", () => {
 });
 
 test.describe("admin", () => {
-  test.use({ storageState: ".auth-admin.json" });
+  test.use({ storageState: AUTH.admin });
 
   test("calendar, lists, detail, forms", async ({ page }, info) => {
     await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "admin-calendar");
@@ -362,7 +362,7 @@ test.describe("admin", () => {
 });
 
 test.describe("viewer", () => {
-  test.use({ storageState: ".auth-viewer.json" });
+  test.use({ storageState: AUTH.viewer });
 
   test("pages without add, edit or delete", async ({ page }, info) => {
     await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "viewer-calendar");
@@ -376,7 +376,9 @@ test.describe("viewer", () => {
     expect((await page.request.post("/orders/1/delete")).status()).toBe(403);
   });
 
-  test("logout, then Back does not show orders", async ({ page }) => {
+  test("logout, then Back does not show orders", async ({ page, context }) => {
+    await context.clearCookies();                              // a login of its own: logging out ends it for good
+    await login(page, "viewer");
     await page.goto("/orders");
     await page.getByRole("button", { name: /logout/i }).click();
     await expect(page).toHaveURL(/\/login/);

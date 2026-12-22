@@ -121,7 +121,6 @@ def test_role_cannot_be_sent_as_a_form_field(app, viewer):
     assert viewer.get("/orders/new").status_code == 403
 
 
-@pytest.mark.xfail(strict=True, reason="known gap: sessions live in the cookie, logout only clears this browser")
 def test_copied_cookie_stops_working_after_logout(app, admin):
     """Someone who copied the cookie (shared or stolen phone) is out once the owner logs out."""
     copied = admin.get_cookie("session").value

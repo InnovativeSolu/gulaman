@@ -26,14 +26,14 @@
   <div class="actions">
     <details>
       <summary class="btn">New password</summary>
-      <form method="post" action="{{ url_for('account_password', aid=a['id']) }}" autocomplete="off">
+      <form method="post" action="{{ url_for('account_password', aid=a['id'], page=page if page > 1 else None) }}" autocomplete="off">
         {{ password_box('New password for ' ~ a['username']) }}
         <button type="submit">Save password</button>
       </form>
     </details>
     {% if a['username'] == session.get('user') %}<span class="muted">This is you</span>
     {% else %}
-    <form method="post" action="{{ url_for('account_active', aid=a['id']) }}"{% if a['active'] %} data-confirm="Turn off {{ a['username'] }}? They are logged out at once and can't log in. You can turn it on again."{% endif %}>
+    <form method="post" action="{{ url_for('account_active', aid=a['id'], page=page if page > 1 else None) }}"{% if a['active'] %} data-confirm="Turn off {{ a['username'] }}? They are logged out at once and can't log in. You can turn it on again."{% endif %}>
       <button class="btn{{ ' danger' if a['active'] }}" name="to" value="{{ 'off' if a['active'] else 'on' }}">{{ 'Turn off' if a['active'] else 'Turn on' }}</button>
     </form>
     {% endif %}

@@ -35,7 +35,7 @@ def log(app):
 def test_each_role_can_do_what_it_should(app, admin):
     assert make(admin, "ana", "viewer").status_code == 302 and make(admin, "ben", "admin").status_code == 302
     ana, ben = as_user(app, "ana"), as_user(app, "ben")
-    assert inside(ana) and b"ana (viewer)" in ana.get("/orders").data
+    assert inside(ana) and b"ana<span> (viewer)" in ana.get("/orders").data
     for url in ("/orders/new", "/products", "/accounts", "/activity", "/analytics"):
         assert ana.get(url).status_code == 403 and ben.get(url).status_code == 200, url
     assert ben.post("/orders/new", data=ORDER).status_code == 302
@@ -91,7 +91,7 @@ def test_unknown_name_is_checked_as_slowly_as_a_real_one(app, monkeypatch):
 
 def test_throttle_counts_a_name_however_it_is_typed(app, admin, monkeypatch):
     make(admin)
-    monkeypatch.setattr(app, "MAX_FAILS_IP", 1000)
+    monkeypatch.setattr(app, "MAX_FAILS_BOTH", 1000)
     monkeypatch.setattr(app, "MAX_FAILS_USER", 3)
     c = app.app.test_client()
     assert [_login(c, u, "wrong").status_code for u in ("ana", "ANA", " Ana", "aNa")] == [200, 200, 200, 429]
@@ -225,3 +225,114 @@ def test_nothing_in_the_app_changes_or_removes_the_log(app):
     import pathlib
     source = pathlib.Path(app.__file__).read_text(encoding="utf-8")
     assert not re.search(r"(UPDATE|DELETE FROM|TRUNCATE)\s+activity", source)
+
+
+# ---------- found by the review of 2026-12-22 ----------
+
+def _was(html):
+    return re.findall(r'name="was" value="([^"]*)"', html)
+
+
+def _products_form(app, admin, **change):
+    """The Products page as this admin sees it now, as form data."""
+    ps = sorted(rows(app, "products"), key=lambda p: (not p["active"], p["name"].lower()))
+    return {"id": [p["id"] for p in ps], "name": [p["name"] for p in ps], "price": [f"{p['price']:.2f}" for p in ps],
+            "active": [p["id"] for p in ps if p["active"]], "was": _was(admin.get("/products").get_data(as_text=True))}
+
+
+def test_old_products_page_does_not_undo_another_admins_change(app, admin):
+    make(admin, "ben", "admin"); ben = as_user(app, "ben")
+    admin.post("/products", data={"name": "Sago", "price": "50"})
+    old = _products_form(app, admin)
+    assert len(old["was"]) == 2
+    ben.post("/products/save", data={**old, "price": ["75", "50.00"]})
+    before = len(log(app))
+    # admin, on the old page, only renames the other one: ben's price stays, and only the rename is in the log
+    assert admin.post("/products/save", data={**old, "name": ["Gulaman", "Sago XL"]}).status_code == 302
+    assert [(p["name"], p["price"]) for p in rows(app, "products")] == [("Gulaman", 75), ("Sago XL", 50)]
+    assert log(app)[before:] == [("admin", "changed", "product", "Sago XL", "Name: Sago → Sago XL")]
+    # the same product changed by both: told, nothing saved, typed text kept, and saving again is a choice
+    r = admin.post("/products/save", data={**old, "price": ["80", "50.00"]})
+    html = r.get_data(as_text=True)
+    assert r.status_code == 409 and "someone else changed Gulaman" in html and "₱75.00" in html
+    assert 'value="80"' in html and 'value="Sago XL"' in html and rows(app, "products")[0]["price"] == 75
+    again = {**old, "name": ["Gulaman", "Sago XL"], "price": ["80", "50.00"], "was": _was(html)}
+    assert admin.post("/products/save", data=again).status_code == 302 and rows(app, "products")[0]["price"] == 80
+    # a mistake does not make the page forget what it had seen
+    r = admin.post("/products/save", data={**old, "price": ["0", "50.00"]})
+    assert r.status_code == 400 and _was(r.get_data(as_text=True)) == old["was"]
+
+
+def test_products_save_sent_twice_is_not_a_conflict(app, admin):
+    form = {**_products_form(app, admin), "price": ["310"]}
+    assert [admin.post("/products/save", data=form).status_code for _ in range(2)] == [302, 302] and len(log(app)) == 1
+
+
+def test_wrong_passwords_of_one_person_do_not_block_the_others(app, admin):
+    make(admin); make(admin, "ben")
+    c = app.app.test_client()
+    assert [_login(c, "ana", "wrong").status_code for _ in range(6)] == [200] * 5 + [429]
+    assert _login(c, "ana", PW).status_code == 429
+    assert inside(as_user(app, "ben")) and inside(as_user(app, "admin", "admin-pass-1"))
+    for n in range(40):                                                 # but one address can't go on over many names
+        last = _login(c, f"name{n}", "wrong").status_code
+    assert last == 429 and _login(c, "ben", PW).status_code == 429
+
+
+def test_line_breaks_stored_differently_are_not_a_change(app, admin):
+    admin.post("/orders/new", data={**ORDER, "note": "one\r\ntwo"})
+    assert rows(app, "orders")[0]["note"] == "one\ntwo"
+    with app.connect() as con:                                          # as older versions stored it
+        con.execute("UPDATE orders SET note = %s, address = %s", ("one\r\ntwo", "a\r\nb"))
+    before = len(log(app))
+    admin.post("/orders/1/edit", data={**ORDER, "note": "one\ntwo", "address": "a\r\nb"})
+    assert len(log(app)) == before
+    admin.post("/orders/1/edit", data={**ORDER, "note": "one / two", "address": "a\nb"})
+    assert len(log(app)) == before + 1
+
+
+def test_another_product_with_the_same_name_and_price_is_logged(app, admin):
+    admin.post("/orders/new", data=ORDER)
+    admin.post("/products/save", data={"id": "1", "name": "Old one", "price": "300", "active": "1"})
+    admin.post("/products", data={"name": "Gulaman", "price": "300"})
+    before = len(log(app))
+    assert admin.post("/orders/1/edit", data={**ORDER, "product_id": "2"}).status_code == 302
+    assert log(app)[before:] == [("admin", "changed", "order", "Ana", "Products: Gulaman → another product called Gulaman")]
+
+
+def test_an_ended_login_is_explained(app, admin):
+    make(admin); ana = as_user(app, "ana")
+    admin.post("/accounts/1/active", data={"to": "off"})
+    assert b"Your login has ended" in ana.get("/orders", follow_redirects=True).data
+    assert b"Your login has ended" not in ana.get("/login").data                       # once
+    assert b"Your login has ended" not in app.app.test_client().get("/orders", follow_redirects=True).data
+
+
+def test_new_password_for_a_turned_off_account_says_it_is_still_off(app, admin):
+    make(admin)
+    said = lambda: admin.post("/accounts/1/password", data={"password": "a-brand-new-one"}, follow_redirects=True).data
+    assert b"still turned off" not in said()
+    admin.post("/accounts/1/active", data={"to": "off"})
+    assert b"still turned off" in said()
+
+
+def test_account_actions_stay_on_their_page(app, admin):
+    with app.connect() as con:
+        con.execute("INSERT INTO accounts (username, role, pw_hash, mark) SELECT 'user' || lpad(n::text, 2, '0'), 'viewer', 'x', 'x' "
+                    "FROM generate_series(1, 41) n")
+    html = admin.get("/accounts?page=2").get_data(as_text=True)
+    assert "user21" in html and 'action="/accounts/21/active?page=2"' in html and 'action="/accounts/21/password?page=2"' in html
+    r = admin.post("/accounts/21/active?page=2", data={"to": "off"})
+    assert r.location.endswith("/accounts?page=2") and b"user21" in admin.get("/accounts?page=2").data      # and it did not move
+    r = admin.post("/accounts/21/password?page=2", data={"password": "short"})
+    assert r.status_code == 400 and b'aria-label="user21"' in r.data
+    assert admin.post("/accounts/21/password?page=2", data={"password": "a-brand-new-one"}).location.endswith("/accounts?page=2")
+
+
+def test_logout_ends_only_this_login(app, admin):
+    make(admin)
+    one, two = as_user(app, "ana"), as_user(app, "ana")
+    copy = app.app.test_client(); copy.set_cookie("session", one.get_cookie("session").value)
+    assert inside(copy)
+    one.post("/logout")
+    assert not inside(one) and not inside(copy) and inside(two)

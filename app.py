@@ -218,6 +218,11 @@ CREATE TABLE IF NOT EXISTS activity (        -- the audit log: the app only ever
     changes TEXT NOT NULL                    -- one line per field
 );
 CREATE INDEX IF NOT EXISTS activity_ref_idx ON activity (kind, ref);
+CREATE TABLE IF NOT EXISTS logins (          -- one row per login, so logging out really ends it, also for a copied cookie
+    sid      TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS login_failures (
     id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ip       TEXT NOT NULL,
@@ -249,11 +254,14 @@ def find_account(username):
 
 @app.before_request
 def _drop_old_sessions():
-    """Checked on every request, so a new password or turning an account off works at once."""
+    """Checked on every request, so a new password, turning an account off or logging out works at once."""
     if "user" in session and request.endpoint != "static":
         acct = find_account(session["user"])
-        if not acct or (session.get("mark"), session.get("role")) != (acct["mark"], acct["role"]):
+        if (not acct or (session.get("mark"), session.get("role")) != (acct["mark"], acct["role"]) or not db().execute(
+                "SELECT 1 FROM logins WHERE sid = %s AND username = %s", (session.get("sid"), session["user"])).fetchone()):
             session.clear()
+            flash("Your login has ended. Please log in again. If that does not work, ask an admin: "
+                  "your password may have been changed, or your account turned off.")
 
 def login_required(f):
     @wraps(f)
@@ -282,13 +290,14 @@ def password_ok(acct, pw):
     return check_password_hash(acct["pw_hash"] if acct else _no_hash(), pw) and acct is not None
 
 # Login throttle, stored in the DB because serverless instances share no memory:
-# 5 failures per IP, and 30 per username from all IPs (slows distributed guessing;
+# 5 failures per username and IP (so one person's typos don't lock out others on the same connection),
+# 30 per IP over all usernames, and 30 per username from all IPs (slows distributed guessing;
 # under such an attack the real user is locked out too, for at most 15 minutes).
-MAX_FAILS_IP, MAX_FAILS_USER, WINDOW_MIN = 5, 30, 15
+MAX_FAILS_BOTH, MAX_FAILS_IP, MAX_FAILS_USER, WINDOW_MIN = 5, 30, 30, 15
 
 def _begin_attempt(ip, username):
     """Record this attempt *before* counting, so parallel requests see each other.
-    Committed rows are visible to every later count, so at most MAX_FAILS_IP of any
+    Committed rows are visible to every later count, so at most MAX_FAILS_BOTH of any
     burst get through. Returns (attempt id, allowed)."""
     con = db()
     aid = con.execute("INSERT INTO login_failures (ip, username) VALUES (%s, %s) RETURNING id",
@@ -296,10 +305,11 @@ def _begin_attempt(ip, username):
     con.commit()
     r = con.execute(
         "SELECT count(*) FILTER (WHERE ip = %s) AS by_ip, "
-        "       count(*) FILTER (WHERE username = %s) AS by_user "
+        "       count(*) FILTER (WHERE username = %s) AS by_user, "
+        "       count(*) FILTER (WHERE ip = %s AND username = %s) AS by_both "
         "FROM login_failures WHERE at > now() - make_interval(mins => %s)",
-        (ip, username, WINDOW_MIN)).fetchone()
-    return aid, r["by_ip"] <= MAX_FAILS_IP and r["by_user"] <= MAX_FAILS_USER
+        (ip, username, ip, username, WINDOW_MIN)).fetchone()
+    return aid, (r["by_both"] <= MAX_FAILS_BOTH and r["by_ip"] <= MAX_FAILS_IP and r["by_user"] <= MAX_FAILS_USER)
 
 def _end_attempt(aid, failed):
     """A failed attempt keeps its row; a success or a blocked request removes it
@@ -324,7 +334,12 @@ def login():
         acct = find_account(u)
         if password_ok(acct, p):
             _end_attempt(aid, failed=False)
+            sid = secrets.token_hex(16)
+            db().execute("INSERT INTO logins (sid, username) VALUES (%s, %s)", (sid, u))
+            db().execute("DELETE FROM logins WHERE at < now() - interval '1 year'")
+            db().commit()
             session.clear()
+            session["sid"] = sid
             session["user"] = u
             session["role"] = acct["role"]
             session["mark"] = acct["mark"]
@@ -335,6 +350,9 @@ def login():
 
 @app.route("/logout", methods=["POST"])
 def logout():
+    if "sid" in session:
+        db().execute("DELETE FROM logins WHERE sid = %s", (session["sid"],))
+        db().commit()
     session.clear()
     return redirect(url_for("login"))
 
@@ -349,8 +367,10 @@ def differences(old, new, fields):
     Empty, missing and 0 are the same."""
     def text(show, v):
         return " / ".join(show(v).splitlines())       # one line per field in the log
+    def value(v):
+        return v.replace("\r\n", "\n") if isinstance(v, str) else v or ""     # older versions stored both kinds
     return [(label, text(show, old.get(k)), text(show, new.get(k))) for k, label, show in fields
-            if (old.get(k) or "") != (new.get(k) or "")]
+            if value(old.get(k)) != value(new.get(k))]
 
 def plain(v):
     return str(v or "")
@@ -397,7 +417,7 @@ def accounts_page(errors=(), new=None):
     page, last = page_of(db().execute("SELECT count(*) AS n FROM accounts").fetchone()["n"])
     rows = db().execute(
         "SELECT id, username, role, active, created_at, (SELECT who FROM activity WHERE kind = 'account' AND ref = accounts.id "
-        "AND action = 'created') AS made_by FROM accounts ORDER BY active DESC, username LIMIT %s OFFSET %s",
+        "AND action = 'created') AS made_by FROM accounts ORDER BY username LIMIT %s OFFSET %s",
         (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
     return render_template("accounts.html", accounts=rows, new=new or {}, page=page, last=last), 400 if errors else 200
 
@@ -444,8 +464,9 @@ def account_password(aid):
     db().commit()
     if a["username"] == session["user"]:
         session["mark"] = mark              # stay logged in here; every other login of this account ends
-    flash(f"New password set for {a['username']}. Their old logins have ended.")
-    return redirect(url_for("accounts"))
+    flash(f"New password set for {a['username']}. Their old logins have ended."
+          + ("" if a["active"] else " The account is still turned off."))
+    return redirect(url_for("accounts", page=request.args.get("page")))
 
 @app.route("/accounts/<int:aid>/active", methods=["POST"])
 @login_required
@@ -462,7 +483,7 @@ def account_active(aid):
         log(f"turned {to}", "account", aid, a["username"])
         db().commit()
     flash(f"Account {a['username']} is turned {to}.")
-    return redirect(url_for("accounts"))
+    return redirect(url_for("accounts", page=request.args.get("page")))
 
 # ---------- helpers ----------
 def peso(v):
@@ -560,7 +581,7 @@ def form_order(old=None, old_lines=()):
     """Read and validate the order form (old = the saved order when editing). Returns (data, errors).
     On errors, data keeps what was typed so the form can show it again."""
     f = request.form
-    d = {k: f.get(k, "").strip() for k in
+    d = {k: f.get(k, "").strip().replace("\r\n", "\n") for k in
          ("customer_name", "contact", "address", "order_date", "order_time", "note")}
     d["status"] = f.get("status", "") if old else "pending"      # every new booking starts pending
     errors = []
@@ -917,7 +938,12 @@ def order_edit(oid):
          d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
     db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
     save_lines(oid, d["lines"])
-    if changes := before_after(o, d, [*ORDER_FIELDS, STATUS_FIELD]):
+    changes = before_after(o, d, [*ORDER_FIELDS, STATUS_FIELD])
+    if o["items"] == d["items"]:         # reads the same, but may be another product with the same name
+        had = {ln["product_id"] for ln in lines}
+        changes += [f"Products: {ln['product_name']} → another product called {ln['product_name']}"
+                    for ln in d["lines"] if had and ln["product_id"] not in had]
+    if changes:
         log("changed", "order", oid, d["customer_name"], changes)
     db().commit()
     flash("Order updated.")
@@ -959,7 +985,11 @@ def clean_product(name, raw_price, errors):
         errors.append(f"Price of {name[:60] or 'the product'} must be more than 0.")
     return name, price
 
-def products_page(errors=(), new=None, rows=None):
+def product_code(p):
+    """Short code for what a product says, to notice that someone else changed it (as fingerprint() for orders)."""
+    return hashlib.sha256(repr((p["name"], f"{p['price']:.2f}", bool(p["active"]))).encode()).hexdigest()[:16]
+
+def products_page(errors=(), new=None, rows=None, status=400):
     """new / rows = what was typed, shown again after an error."""
     for e in errors:
         flash(e)
@@ -974,9 +1004,10 @@ def products_page(errors=(), new=None, rows=None):
         rows = db().execute("SELECT * FROM products WHERE deleted_at IS NULL "
                             "ORDER BY active DESC, lower(name) LIMIT %s OFFSET %s",
                             (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
+        rows = [{**p, "was": product_code(p)} for p in rows]
     return (render_template("products.html", products=rows, new=new or {}, unsaved=typed, page=page, last=last,
                             gone=gone, gone_page=gone_page, gone_last=gone_last),
-            400 if errors else 200)
+            status if errors else 200)
 
 @app.route("/products", methods=["GET", "POST"])
 @login_required
@@ -1008,31 +1039,45 @@ def products_save():
     """Save every product on the page at once: all of them, or none if one is wrong."""
     f = request.form
     shown = f.getlist("active")
-    typed = [{"id": i, "name": n, "price": p, "active": i in shown} for i, n, p in
-             zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), fillvalue="")]
+    typed = [{"id": i, "name": n, "price": p, "active": i in shown, "was": w} for i, n, p, w in
+             zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), f.getlist("was"), fillvalue="")]
     if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
         abort(400)
-    errors = []
+    errors, status = [], 400
     clean = [(*clean_product(t["name"], t["price"], errors), t["active"], int(t["id"])) for t in typed]
     if not errors:
         try:
             saved = {p["id"]: p for p in db().execute(
                 "SELECT * FROM products WHERE id = ANY(%s) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
                 ([row[3] for row in clean],))}
-            for name, price, active, pid in clean:
+            for t, (name, price, active, pid) in zip(typed, clean, strict=True):
+                now = {"name": name, "price": price, "active": active}
+                if t["was"] == product_code(now):              # not touched here: keep what others made of it
+                    if p := saved.get(pid):
+                        t.update(name=p["name"], price=p["price"], active=p["active"], was=product_code(p))
+                    continue
                 if pid not in saved:
                     abort(404)
-                now = {"name": name, "price": price, "active": active}
+                p = saved[pid]
+                if t["was"] and product_code(p) not in (t["was"], product_code(now)):
+                    t["was"], status = product_code(p), 409
+                    errors.append(f"Not saved: someone else changed {p['name']} while you had this page open. It is now "
+                                  f"{peso(p['price'])}, {'can' if p['active'] else 'can not'} be ordered. What you typed is "
+                                  "still here. Saving again replaces their change.")
+                    continue
                 if changes := before_after(saved[pid], now, PRODUCT_FIELDS):
                     db().execute("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s", (name, price, active, pid))
                     log("changed", "product", pid, name, changes)
                     saved[pid] = now
-            db().commit()
+            if errors:
+                db().rollback()         # all or nothing
+            else:
+                db().commit()
         except psycopg.errors.UniqueViolation:
             db().rollback()
             errors.append("Two products can't have the same name. A deleted product keeps its name too.")
     if errors:
-        return products_page(errors, rows=typed)
+        return products_page(errors, rows=typed, status=status)
     flash("Products saved.")
     return redirect(url_for("products", page=request.args.get("page")))
 

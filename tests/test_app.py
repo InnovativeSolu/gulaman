@@ -484,7 +484,7 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
     """The live database has the old orders table; starting the new app must add to it, not fail or lose rows."""
     import importlib
     with app.connect() as con:
-        con.execute("DROP TABLE order_items, products, accounts, activity, schema_done")
+        con.execute("DROP TABLE order_items, products, accounts, activity, logins, schema_done")
         con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN form_id, DROP COLUMN deleted_at")
         con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('Old', '2026-12-22', 'x', 5)")
     mod = importlib.reload(app)

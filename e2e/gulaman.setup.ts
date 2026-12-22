@@ -1,22 +1,12 @@
 // Runs once before the page checks: log in as each role (saved sessions) and create sample
 // orders through the real form. Orders are in January 2027 so calendar screenshots are stable.
 import { test as setup, expect } from "@playwright/test";
-
-const ADMIN = { username: "admin", password: "e2e-admin-pass" };
-const VIEWER = { username: "viewer", password: "e2e-viewer-pass" };
-
-async function login(page, who, file) {
-  await page.goto("/login");
-  await page.fill('input[name="username"]', who.username);
-  await page.fill('input[name="password"]', who.password);
-  await page.click('button[type="submit"]');
-  await expect(page).toHaveURL(/calendar/);
-  await page.context().storageState({ path: file });
-}
+import { AUTH, login } from "./helpers";
 
 setup("log in and seed orders", async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
-  await login(admin, ADMIN, ".auth-admin.json");
+  await login(admin, "admin");
+  await admin.context().storageState({ path: AUTH.admin });
   const orders = [
     { products: [["Leche flan", "2"], ["Gulaman", "1"]], status: "confirmed", fields: {
       customer_name: "Ana Reyes", contact: "0917 123 4567", address: "12 Mabini St, Brgy. San Roque", order_date: "2027-01-08",
@@ -70,5 +60,6 @@ setup("log in and seed orders", async ({ browser }) => {
   await admin.getByRole("region", { name: "ben" }).getByRole("button", { name: "Turn off" }).click();
   await expect(admin.locator("body")).toContainText("Account ben is turned off.");
   const viewer = await (await browser.newContext()).newPage();
-  await login(viewer, VIEWER, ".auth-viewer.json");
+  await login(viewer, "viewer");
+  await viewer.context().storageState({ path: AUTH.viewer });
 });

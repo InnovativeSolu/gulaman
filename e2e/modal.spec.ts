@@ -1,7 +1,7 @@
 // The order modal on the orders list, and the list itself. Orders made here are deleted again
 // (other specs compare screenshots).
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { checkPage, fillOrder } from "./helpers";
+import { AUTH, checkPage, fillOrder } from "./helpers";
 
 const NAME = "Modal check";
 const MASK = [".modal-body dd.muted"];              // when it was made
@@ -40,9 +40,9 @@ async function slowSaves(page: Page) {
 }
 
 test.describe("admin", () => {
-  test.use({ storageState: ".auth-admin.json" });
+  test.use({ storageState: AUTH.admin });
   test.afterEach(async ({ browser }) => {
-    const ctx = await browser.newContext({ storageState: ".auth-admin.json" });
+    const ctx = await browser.newContext({ storageState: AUTH.admin });
     const html = await (await ctx.request.get(LIST)).text();
     for (const id of new Set([...html.matchAll(/\/orders\/(\d+)/g)].map(m => m[1]))) await ctx.request.post(`/orders/${id}/delete`);
     expect(await (await ctx.request.get(LIST)).text()).not.toMatch(/\/orders\/\d/);
@@ -440,7 +440,7 @@ test.describe("admin", () => {
     await expect(modal(page).locator(".flash")).toContainText("your login has ended");
     await expect(modal(page).getByRole("link", { name: "Log in again" })).toHaveAttribute("target", "_blank");
     await expect(modal(page).locator('[name="qty"]')).toHaveValue("9");
-    const other = await browser.newContext({ storageState: ".auth-admin.json" });
+    const other = await browser.newContext({ storageState: AUTH.admin });
     expect(await (await other.request.get(href)).text()).not.toContain("900.00");
     await other.close();
     await context.addCookies(cookies);                          // logged in again: the same save works
@@ -505,7 +505,7 @@ test.describe("admin", () => {
 });
 
 test.describe("viewer", () => {
-  test.use({ storageState: ".auth-viewer.json" });
+  test.use({ storageState: AUTH.viewer });
 
   test("reads an order in the modal, and can only mark it as the next step", async ({ page }, info) => {
     await page.goto("/orders?from=2027-01-08&to=2027-01-08");
@@ -518,7 +518,7 @@ test.describe("viewer", () => {
   });
 
   test("marks an order confirmed, then delivered, asking first", async ({ page, browser }) => {
-    const admin = await browser.newContext({ storageState: ".auth-admin.json" });
+    const admin = await browser.newContext({ storageState: AUTH.admin });
     const name = `Steps ${test.info().project.name}`;
     await admin.request.post("/orders/new", { form: { customer_name: name, contact: "09171234567", order_date: "2027-02-20",
       product_id: 1, qty: 1, price: 300, delivery_fee: 0, down_payment: 0 } });
@@ -545,7 +545,7 @@ test.describe("viewer", () => {
   });
 
   test("an old screen cannot repeat a step: the modal says so", async ({ page, browser }) => {
-    const admin = await browser.newContext({ storageState: ".auth-admin.json" });
+    const admin = await browser.newContext({ storageState: AUTH.admin });
     const name = `Stale ${test.info().project.name}`;
     await admin.request.post("/orders/new", { form: { customer_name: name, contact: "09171234567", order_date: "2027-02-21",
       product_id: 1, qty: 1, price: 300, delivery_fee: 0, down_payment: 0 } });

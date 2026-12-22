@@ -8,6 +8,19 @@ import * as path from "node:path";
 const SCREENS = path.join(process.env.HOME ?? ".", "sweng", "reports",
   path.basename(path.resolve(__dirname, "..")), "screens");
 
+/** Saved logins, one file per copy of the app: a login only counts in the database it was made in. */
+const file = (who: string) => `.auth-${who}-${process.env.E2E_PORT ?? 5055}.json`;
+export const AUTH = { admin: file("admin"), viewer: file("viewer") };
+
+/** Log in with a shared login (throwaway test passwords, see start-server.sh). */
+export async function login(page: Page, who: "admin" | "viewer") {
+  await page.goto("/login");
+  await page.fill('input[name="username"]', who);
+  await page.fill('input[name="password"]', { admin: "e2e-admin-pass", viewer: "e2e-viewer-pass" }[who]);
+  await page.click('button[type="submit"]');
+  await expect(page).toHaveURL(/calendar/);
+}
+
 /** The parts of the order form that every order needs. */
 export async function fillOrder(page: Page | Locator, name: string, price: string) {
   await page.locator('[name="customer_name"]').fill(name);
