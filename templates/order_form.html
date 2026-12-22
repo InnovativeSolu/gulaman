@@ -1,30 +1,62 @@
 {% extends "base.html" %}
+{% macro line_row(line) %}
+<div class="line">
+  <label class="line-product">Product*
+    <select name="product_id" {{ 'required' if not before_products }}>
+      <option value="">Choose a product</option>
+      {% for p in products %}<option value="{{ p['id'] }}" data-price="{{ p['price'] }}" {{ 'selected' if p['id']|string == line['product_id']|string }}>{{ p['name'] }}{{ ' (hidden)' if not p['active'] }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="line-qty">Quantity* <input type="number" inputmode="numeric" step="1" min="1" max="10000" name="qty" value="{{ line['qty'] }}" required></label>
+  <label class="line-price">Price each ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="price" value="{{ line['unit_price'] }}" {{ 'required' if not before_products }}></label>
+  <button type="button" class="btn line-remove js-only" data-remove-line aria-label="Remove this product">&times;</button>
+</div>
+{% endmacro %}
 {% block content %}
 <div class="card">
   <h1>{{ 'New order' if new else 'Edit order' }}</h1>
-  <form method="post">
-    <label>Customer name* <input name="customer_name" value="{{ o['customer_name'] if o else '' }}" required></label>
-    <label>Contact number <input name="contact" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" pattern="[0-9+\(\) \-]*" title="Digits, spaces, +, - and ( ) only" value="{{ o['contact'] if o else '' }}"></label>
+  {% if new and not products %}
+  <p class="empty-state">There are no products to order yet. <a href="{{ url_for('products') }}">Add the first product</a></p>
+  {% else %}
+  <form method="post" class="order">
+    <label>Customer name* <input name="customer_name" maxlength="100" value="{{ o['customer_name'] or '' }}" required></label>
+    <label>Contact number* <input name="contact" type="tel" inputmode="tel" autocomplete="off" maxlength="25" placeholder="0917 434 9999" pattern="09[0-9]{2} ?[0-9]{3} ?[0-9]{4}" title="11-digit mobile number, e.g. 0917 434 9999" value="{{ o['contact'] or '' }}" required></label>
+    <label>Address <textarea name="address" rows="2" maxlength="300">{{ o['address'] or '' }}</textarea></label>
     <div class="row">
-      <label>Date* <input type="date" name="order_date" value="{{ o['order_date'] if o else '' }}" required></label>
-      <label>Time <input type="time" name="order_time" value="{{ o['order_time'] if o else '' }}"></label>
+      <label>Date* <input type="date" name="order_date" value="{{ o['order_date'] or '' }}" required></label>
+      <label>Delivery time <input type="time" name="order_time" value="{{ o['order_time'] or '' }}"></label>
     </div>
-    <label>Order details* <textarea name="items" rows="3" required>{{ o['items'] if o else '' }}</textarea></label>
+    <fieldset class="lines">
+      <legend>Products</legend>
+      {% if before_products %}
+      <p class="muted">Saved before products were added: “{{ before_products['items'] }}”, {{ before_products['total']|peso }}. Leave the product empty to keep this.</p>
+      {% endif %}
+      <div id="lines">{% for line in lines %}{{ line_row(line) }}{% endfor %}</div>
+      <template id="line-template">{{ line_row({'product_id': '', 'qty': 1, 'unit_price': ''}) }}</template>
+      <button type="button" class="btn js-only" data-add-line>+ Add another product</button>
+    </fieldset>
     <div class="row">
-      <label>Total ₱ <input type="number" inputmode="decimal" step="0.01" min="0" name="total" value="{{ o['total'] if o else '' }}"></label>
-      <label>Delivery fee ₱ <input type="number" inputmode="decimal" step="0.01" min="0" name="delivery_fee" value="{{ o['delivery_fee'] if o else '' }}"></label>
-      <label>Down payment ₱ <input type="number" inputmode="decimal" step="0.01" min="0" name="down_payment" value="{{ o['down_payment'] if o else '' }}"></label>
+      <label>Delivery fee ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="delivery_fee" value="{{ o['delivery_fee'] if o['delivery_fee'] is not none else '' }}" required><span class="hint">0 = free</span></label>
+      <label>Down payment ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="down_payment" value="{{ o['down_payment'] if o['down_payment'] is not none else '' }}" required><span class="hint">0 = none yet</span></label>
     </div>
+    <dl class="sums js-only" data-old-price="{{ before_products['total'] if before_products else 0 }}">
+      <dt>Price</dt><dd><output id="sum-price"></output></dd>
+      <dt>Total</dt><dd class="bal"><output id="sum-total"></output></dd>
+    </dl>
+    <p class="hint js-only">Total = price + delivery fee − down payment</p>
+    {% if not new %}
     <label>Status
       <select name="status">
-        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o and o['status'] == s }}>{{ s|capitalize }}</option>{% endfor %}
+        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o['status'] == s }}>{{ s|capitalize }}</option>{% endfor %}
       </select>
     </label>
-    <label>Note <textarea name="note" rows="2">{{ o['note'] if o else '' }}</textarea></label>
+    {% endif %}
+    <label>Note <textarea name="note" rows="2" maxlength="2000">{{ o['note'] or '' }}</textarea></label>
     <div class="actions">
       <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
       <a class="btn" href="{{ url_for('orders') if new else url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>
     </div>
   </form>
+  {% endif %}
 </div>
 {% endblock %}

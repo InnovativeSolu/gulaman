@@ -8,6 +8,16 @@ import * as path from "node:path";
 const SCREENS = path.join(process.env.HOME ?? ".", "sweng", "reports",
   path.basename(path.resolve(__dirname, "..")), "screens");
 
+/** The parts of the order form that every order needs. */
+export async function fillOrder(page: Page, name: string, price: string) {
+  await page.fill('[name="customer_name"]', name);
+  await page.fill('[name="contact"]', "0917 123 4567");
+  await page.selectOption('[name="product_id"]', { label: "Gulaman" });
+  await page.fill('[name="price"]', price);
+  await page.fill('[name="delivery_fee"]', "0");
+  await page.fill('[name="down_payment"]', "0");
+}
+
 export async function checkPage(page: Page, info: TestInfo, name: string,
                                 opts: { mask?: string[] } = {}) {
   await page.waitForLoadState("networkidle");

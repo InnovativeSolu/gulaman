@@ -18,21 +18,47 @@ setup("log in and seed orders", async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
   await login(admin, ADMIN, ".auth-admin.json");
   const orders = [
-    { customer_name: "Ana Reyes", contact: "0917 123 4567", order_date: "2027-01-08", order_time: "10:30",
-      items: "2 trays leche flan\n1 gallon buko pandan", total: "1850", delivery_fee: "150", down_payment: "500", status: "confirmed", note: "Gate code 1234" },
-    { customer_name: "Ben Santos", contact: "+63 918 765 4321", order_date: "2027-01-08", order_time: "14:00",
-      items: "3 trays gulaman", total: "900", delivery_fee: "0", down_payment: "0", status: "pending", note: "" },
-    { customer_name: "Carla Dizon-Villanueva de los Santos", contact: "(02) 8123 4567", order_date: "2027-01-22", order_time: "",
-      items: "Very long order line ".repeat(12), total: "12500.50", delivery_fee: "250", down_payment: "12750.50", status: "delivered", note: "Paid in full" },
+    { products: [["Leche flan", "2"], ["Gulaman", "1"]], status: "confirmed", fields: {
+      customer_name: "Ana Reyes", contact: "0917 123 4567", address: "12 Mabini St, Brgy. San Roque", order_date: "2027-01-08",
+      order_time: "10:30", delivery_fee: "150", down_payment: "500", note: "Gate code 1234" } },
+    { products: [["Gulaman", "3"]], status: "pending", fields: {
+      customer_name: "Ben Santos", contact: "+63 918 765 4321", order_date: "2027-01-08", order_time: "14:00",
+      delivery_fee: "0", down_payment: "0" } },
+    { products: Array(6).fill(["Leche flan", "3"]), status: "delivered", fields: {
+      customer_name: "Carla Dizon-Villanueva de los Santos", contact: "0917 812 3456", address: "Very long address line ".repeat(12),
+      order_date: "2027-01-22", delivery_fee: "250.50", down_payment: "11050.50", note: "Paid in full" } },
   ];
+  for (const [name, price, shown] of [["Gulaman", "300", true], ["Leche flan", "600", true], ["Sago (summer only)", "80", false]] as const) {
+    await admin.goto("/products");
+    await admin.locator('form:has-text("New product") [name="name"]').fill(name);
+    await admin.locator('form:has-text("New product") [name="price"]').fill(price);
+    await admin.click('button:has-text("Add product")');
+    await expect(admin.locator("body")).toContainText(`${name} added.`);
+    if (!shown) {
+      const row = admin.locator("form.product", { has: admin.getByRole("button", { name: `Save ${name}` }) });
+      await row.locator('[name="active"]').uncheck();
+      await row.getByRole("button").click();
+      await expect(admin.locator("body")).toContainText(`${name} saved.`);
+    }
+  }
   for (const o of orders) {
     await admin.goto("/orders/new");
-    for (const [k, v] of Object.entries(o)) {
-      const el = admin.locator(`[name="${k}"]`);
-      if ((await el.evaluate(e => e.tagName)) === "SELECT") await el.selectOption(v); else await el.fill(v);
+    for (const [k, v] of Object.entries(o.fields)) await admin.fill(`[name="${k}"]`, v);
+    for (const [i, [name, qty]] of o.products.entries()) {
+      if (i > 0) await admin.click("[data-add-line]");
+      await admin.locator('[name="product_id"]').nth(i).selectOption({ label: name });     // fills in the price
+      await admin.locator('[name="qty"]').nth(i).fill(qty);
     }
-    await admin.click('form:has([name="items"]) button[type="submit"]');
-    await expect(admin.locator("body")).toContainText(o.customer_name.slice(0, 10));
+    await admin.click('form.order button[type="submit"]');
+    await expect(admin.locator("body")).toContainText("Order added.");
+    if (o.status !== "pending") {                                     // new orders always start pending
+      await admin.goto(`/orders?q=${encodeURIComponent(o.fields.customer_name)}`);
+      await admin.getByRole("link", { name: o.fields.customer_name }).click();
+      await admin.getByRole("link", { name: "Edit" }).click();
+      await admin.selectOption('[name="status"]', o.status);
+      await admin.click('form.order button[type="submit"]');
+      await expect(admin.locator("body")).toContainText("Order updated.");
+    }
   }
   const viewer = await (await browser.newContext()).newPage();
   await login(viewer, VIEWER, ".auth-viewer.json");

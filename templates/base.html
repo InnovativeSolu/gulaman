@@ -15,7 +15,8 @@
   <nav>
     <a href="{{ url_for('calendar_view') }}">Calendar</a>
     <a href="{{ url_for('orders') }}">Orders</a>
-    {% if session.get('role') == 'admin' %}<a href="{{ url_for('order_new') }}">+ New</a>{% endif %}
+    {% if session.get('role') == 'admin' %}<a href="{{ url_for('products') }}">Products</a>
+    <a href="{{ url_for('order_new') }}">+ New</a>{% endif %}
     <span class="who">{{ session.get('user') }} ({{ session.get('role') }})</span>
     <form method="post" action="{{ url_for('logout') }}"><button class="linklike" type="submit">Logout</button></form>
   </nav>

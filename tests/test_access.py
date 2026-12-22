@@ -26,18 +26,23 @@ ACCESS = {
     ("GET",  "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/delete"): ("login", "deny", "ok"),
+    ("GET",  "/products"):               ("login", "deny", "ok"),
+    ("POST", "/products"):               ("login", "deny", "ok"),
+    ("POST", "/products/<int:pid>"):     ("login", "deny", "ok"),
 }
 ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
 # Valid form data, so a "deny" can only come from the permission check, never from validation.
-FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"}}
+FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"},
+         "/products": {"name": "Sago", "price": "50"},
+         "/products/<int:pid>": {"name": "Changed", "price": "1", "active": "on"}}
 CASES = [(m, r, role, want) for (m, r), wants in ACCESS.items()
          for role, want in zip(ROLES, wants, strict=True)]
 
 
-def rows(app):
+def rows(app, table="orders"):
     with app.connect() as con:
-        return con.execute("SELECT * FROM orders ORDER BY id").fetchall()
+        return con.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
 
 
 @pytest.fixture
@@ -59,8 +64,8 @@ def test_every_route_is_in_the_access_table(app):
 
 @pytest.mark.parametrize("method,rule,role,want", CASES)
 def test_access(app, clients, order_id, method, rule, role, want):
-    url = rule.replace("<int:oid>", str(order_id)).replace("<path:filename>", "style.css")
-    before = rows(app)
+    url = rule.replace("<int:oid>", str(order_id)).replace("<int:pid>", "1").replace("<path:filename>", "style.css")
+    before = rows(app), rows(app, "products")
     r = clients[role].open(url, method=method, data=FORMS.get(rule))
     to_login = r.status_code == 302 and r.location.endswith("/login")
     if want == "login":
@@ -71,7 +76,7 @@ def test_access(app, clients, order_id, method, rule, role, want):
         assert r.status_code in (200, 302)
         assert not to_login or (method, rule) in PUBLIC_REDIRECTS
     if want != "ok":
-        assert rows(app) == before, "refused, but the data changed anyway"
+        assert (rows(app), rows(app, "products")) == before, "refused, but the data changed anyway"
         assert b"Ana" not in r.data, "refused, but the page leaks order data"
 
 
@@ -136,10 +141,11 @@ HOSTILE = ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "{{7*
 
 @pytest.mark.parametrize("text", HOSTILE)
 def test_hostile_text_is_stored_and_shown_as_plain_text(app, admin, text):
-    admin.post("/orders/new", data={**ORDER, "customer_name": text, "items": text, "note": text})
+    admin.post("/products/1", data={"name": text, "price": "300", "active": "on"})
+    admin.post("/orders/new", data={**ORDER, "customer_name": text, "address": text, "note": text})
     (o,) = rows(app)
-    assert (o["customer_name"], o["items"], o["note"]) == (text, text, text)
-    for url in ("/orders", f"/orders/{o['id']}", f"/orders/{o['id']}/edit"):
+    assert (o["customer_name"], o["address"], o["note"], o["items"]) == (text, text, text, f"2 × {text}")
+    for url in ("/orders", f"/orders/{o['id']}", f"/orders/{o['id']}/edit", "/products"):
         html = admin.get(url).get_data(as_text=True)
         assert str(escape(text)) in html, url
         if "<" in text:
@@ -168,6 +174,9 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
     got["new ?date"] = admin.get("/orders/new", query_string={"date": value})
     for k in ORDER:
         got[f"form {k}"] = admin.post("/orders/new", data={**ORDER, k: value})
+        got[f"form second {k}"] = admin.post("/orders/new", data={**ORDER, k: [ORDER[k], value]})
+    for k in ("name", "price"):
+        got[f"product {k}"] = admin.post("/products", data={"name": "Sago", "price": "50", k: value})
     assert {k: r.status_code for k, r in got.items() if r.status_code >= 500} == {}
 
 

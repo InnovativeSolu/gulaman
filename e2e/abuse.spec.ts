@@ -1,8 +1,9 @@
 // What someone would try by hand before launch: double clicks, stale tabs, expired sessions,
 // Back after logout, hostile text. Orders made here are deleted again (other specs compare screenshots).
 import { test, expect, type Page } from "@playwright/test";
+import { fillOrder } from "./helpers";
 
-const SAVE = 'form:has([name="items"]) button[type="submit"]';
+const SAVE = 'form.order button[type="submit"]';
 const NAME = "Abuse check";
 
 const ids = async (page: Page) => {
@@ -11,9 +12,7 @@ const ids = async (page: Page) => {
 };
 async function fillNew(page: Page, name = NAME) {
   await page.goto("/orders/new?date=2027-02-10");
-  await page.fill('[name="customer_name"]', name);
-  await page.fill('[name="items"]', "1 tray");
-  await page.fill('[name="total"]', "100");
+  await fillOrder(page, name, "100");
 }
 async function create(page: Page, name = NAME) {
   await fillNew(page, name);
@@ -64,7 +63,7 @@ test.describe("admin", () => {
   test("saving after the session is gone goes to login and changes nothing", async ({ page, context, browser }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
-    await page.fill('[name="total"]', "999");
+    await page.fill('[name="price"]', "999");
     await context.clearCookies();
     await page.click(SAVE);
     await expect(page).toHaveURL(/\/login/);

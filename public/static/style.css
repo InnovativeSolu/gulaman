@@ -90,3 +90,37 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 nav form{margin:0}
 button.linklike{background:none;color:var(--ink);padding:10px 8px;min-height:0}
 button.linklike:hover{background:var(--hover);filter:none}
+/* controls that only work with JavaScript */
+html:not(.js) .js-only{display:none}
+.hint{color:var(--muted);font-size:.8125rem}
+/* order form: product rows */
+fieldset{border:1px solid var(--line);border-radius:12px;padding:4px 16px 16px;margin:16px 0;min-width:0}
+legend{padding:0 8px;color:var(--muted);font-size:.875rem}
+.line{display:grid;grid-template-columns:minmax(0,1fr) 104px 128px 44px;gap:0 12px;align-items:end}
+.line label{margin:8px 0}
+.line-remove{padding:0;font-size:1.25rem;margin-bottom:8px}
+.line:only-child .line-remove{visibility:hidden}
+.lines>.btn{margin-top:8px}
+.sums{margin:16px 0 4px}
+.sums dd{font-variant-numeric:tabular-nums}
+.sold{margin:0;padding:0;list-style:none}
+/* products page */
+.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
+.product label{margin:8px 0}
+.product button{margin-bottom:8px}
+.product.off{background:var(--empty)}
+.check{display:flex;align-items:center;gap:8px;min-height:44px}
+.check input{width:20px;min-height:44px;margin:0;accent-color:var(--accent)}
+@media (max-width:600px){
+  .line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+  .line-product{grid-column:1/-1}
+  .product{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .product label:first-child{grid-column:1/-1}
+}
+@media (max-width:600px){
+  .product .check+button{grid-column:1/-1}
+  /* admin menu on one row */
+  header{gap:0 16px}
+  nav:not(.tabs){width:100%;gap:0;justify-content:space-between;font-size:.9375rem}
+  nav:not(.tabs) a,nav button.linklike{padding:10px 4px;min-height:44px;display:inline-flex;align-items:center}
+}

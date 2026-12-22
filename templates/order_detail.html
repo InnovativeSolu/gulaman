@@ -6,11 +6,14 @@
      <span class="pill {{ o['status'] }}">{{ o['status'] }}</span></p>
   <dl>
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
-    <dt>Order</dt><dd>{{ o['items'] }}</dd>
-    <dt>Total</dt><dd>{{ o['total']|peso }}</dd>
-    <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso }}</dd>
+    <dt>Address</dt><dd>{{ o['address'] or '—' }}</dd>
+    <dt>Products</dt>
+    {% if lines %}<dd><ul class="sold">{% for ln in lines %}<li>{{ ln['qty'] }} × {{ ln['product_name'] }} <span class="muted">at {{ ln['unit_price']|peso }}</span></li>{% endfor %}</ul></dd>
+    {% else %}<dd>{{ o['items'] }}</dd>{% endif %}
+    <dt>Price</dt><dd>{{ o['total']|peso }}</dd>
+    <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso if o['delivery_fee'] else 'FREE' }}</dd>
     <dt>Down payment</dt><dd>{{ o['down_payment']|peso }}</dd>
-    <dt>Balance</dt><dd class="bal">{{ balance(o)|peso }}</dd>
+    <dt>Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>
     <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>
     <dt>Created</dt><dd class="muted">{{ o['created_at'] }}</dd>
   </dl>

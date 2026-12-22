@@ -3,11 +3,12 @@ import calendar
 import contextlib
 import datetime
 import hmac
-import math
 import os
 import re
 import sys
+from decimal import Decimal
 from functools import wraps
+from itertools import zip_longest
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -91,7 +92,7 @@ def _same_origin_posts():
 @app.before_request
 def _no_null_bytes():
     # Postgres text can't hold them (it raises, so a 500) and no real input contains them.
-    if any("\0" in v for d in (request.args, request.form) for v in d.values()):
+    if any("\0" in v for d in (request.args, request.form) for _, v in d.items(multi=True)):
         abort(400)
 
 CSP = ("default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
@@ -135,8 +136,8 @@ CREATE TABLE IF NOT EXISTS orders (
     contact       TEXT,
     order_date    TEXT NOT NULL,          -- ISO YYYY-MM-DD (calendar matches on prefix)
     order_time    TEXT,
-    items         TEXT NOT NULL,
-    total         NUMERIC(12,2) DEFAULT 0,
+    items         TEXT NOT NULL,          -- summary of order_items; free text on orders from before products
+    total         NUMERIC(12,2) DEFAULT 0, -- full price of the products (shown as "Price")
     delivery_fee  NUMERIC(12,2) DEFAULT 0,
     down_payment  NUMERIC(12,2) DEFAULT 0,
     note          TEXT,
@@ -144,6 +145,23 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS orders_date_idx ON orders (order_date);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS address TEXT;
+CREATE TABLE IF NOT EXISTS products (
+    id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name   TEXT NOT NULL,
+    price  NUMERIC(12,2) NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE     -- hidden, never deleted: old orders point here
+);
+CREATE UNIQUE INDEX IF NOT EXISTS products_name_idx ON products (lower(name));
+CREATE TABLE IF NOT EXISTS order_items (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    order_id     BIGINT NOT NULL REFERENCES orders (id) ON DELETE CASCADE,
+    product_id   BIGINT NOT NULL REFERENCES products (id),
+    product_name TEXT NOT NULL,              -- name and price as sold: later product edits
+    unit_price   NUMERIC(12,2) NOT NULL,     -- must not change past orders
+    qty          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS order_items_order_idx ON order_items (order_id);
 CREATE TABLE IF NOT EXISTS login_failures (
     id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ip       TEXT NOT NULL,
@@ -155,6 +173,8 @@ CREATE INDEX IF NOT EXISTS login_failures_at_idx ON login_failures (at);
 
 def init_db():
     with connect() as con:          # commits on success
+        # One cold start at a time: parallel ones would race to create the same table.
+        con.execute("SELECT pg_advisory_xact_lock(4852)")
         con.execute(SCHEMA)
 
 init_db()   # once per cold start; CREATE ... IF NOT EXISTS is cheap
@@ -253,29 +273,74 @@ def order_balance(o):
 app.jinja_env.globals["balance"] = order_balance
 
 PHONE_CHARS = re.compile(r"[0-9+()\- ]+")
-# Plain amounts only: float() alone would also read "1e5" as 100,000.
+# Plain amounts only: Decimal() alone would also read "1e5" as 100,000.
 AMOUNT = re.compile(r"[0-9]+(\.[0-9]{0,2})?|\.[0-9]{1,2}")
-LIMITS = {"customer_name": 100, "contact": 30, "items": 2000, "note": 2000}
+LIMITS = {"customer_name": 100, "address": 300, "note": 2000}
 MAX_AMOUNT = 10_000_000
+MAX_QTY = 10_000
+MAX_LINES = 50
 
-def form_order():
-    """Read and validate the order form. Returns (data, errors).
+def parse_amount(raw, label, errors):
+    if AMOUNT.fullmatch(raw) and Decimal(raw) <= MAX_AMOUNT:
+        return Decimal(raw)
+    errors.append(f"{label} must be a number from 0 to {MAX_AMOUNT:,}.")
+    return None
+
+def parse_mobile(raw):
+    """'+63 917-434-9999' or '09174349999' -> '0917 434 9999'. None if not an 11-digit mobile number."""
+    if not PHONE_CHARS.fullmatch(raw):
+        return None
+    n = re.sub(r"[^0-9]", "", raw)
+    if n.startswith("63"):
+        n = "0" + n[2:]
+    return f"{n[:4]} {n[4:7]} {n[7:]}" if re.fullmatch(r"09[0-9]{9}", n) else None
+
+def form_lines(old_lines, errors):
+    """Product rows of the order form. Returns (rows as typed, valid rows ready to save)."""
+    f = request.form
+    typed = [{"product_id": p.strip(), "qty": q.strip(), "unit_price": u.strip()} for p, q, u in
+             zip_longest(f.getlist("product_id"), f.getlist("qty"), f.getlist("price"), fillvalue="")]
+    typed = [t for t in typed if t["product_id"] or t["unit_price"]]      # skip rows left empty
+    if len(typed) > MAX_LINES:
+        errors.append(f"An order can have at most {MAX_LINES} products.")
+        return typed[:MAX_LINES], []
+    # A hidden product stays allowed on an order that already has it.
+    kept = {ln["product_id"] for ln in old_lines}
+    products = {str(p["id"]): p for p in db().execute("SELECT * FROM products").fetchall()
+                if p["active"] or p["id"] in kept}
+    was_named = {ln["product_id"]: ln["product_name"] for ln in old_lines}
+    lines = []
+    for t in typed:
+        p = products.get(t["product_id"])
+        if not p:
+            errors.append("Choose a product from the list on every row.")
+            continue
+        qty = int(t["qty"]) if re.fullmatch(r"[0-9]{1,5}", t["qty"]) else 0
+        if not 1 <= qty <= MAX_QTY:
+            errors.append(f"Quantity of {p['name']} must be a whole number from 1 to {MAX_QTY:,}.")
+        price = parse_amount(t["unit_price"], f"Price of {p['name']}", errors)
+        lines.append({"product_id": p["id"], "product_name": was_named.get(p["id"], p["name"]),
+                      "unit_price": price, "qty": qty})
+    return typed, lines
+
+def form_order(old=None, old_lines=()):
+    """Read and validate the order form (old = the saved order when editing). Returns (data, errors).
     On errors, data keeps what was typed so the form can show it again."""
     f = request.form
     d = {k: f.get(k, "").strip() for k in
-         ("customer_name", "contact", "order_date", "order_time", "items", "note")}
-    d["status"] = f.get("status", "pending")
+         ("customer_name", "contact", "address", "order_date", "order_time", "note")}
+    d["status"] = f.get("status", "") if old else "pending"      # every new booking starts pending
     errors = []
-    if not (d["customer_name"] and d["order_date"] and d["items"]):
-        errors.append("Customer, date, and order details are required.")
+    if not (d["customer_name"] and d["order_date"]):
+        errors.append("Customer and date are required.")
     for k, n in LIMITS.items():
         if len(d[k]) > n:
             errors.append(f"{k.replace('_', ' ').capitalize()} is too long (max {n} characters).")
-    # Contact is optional; if given it must be a phone number: digits with the usual
-    # separators (+, space, -, parentheses), 7-15 digits (15 = longest international number).
-    c = d["contact"]
-    if c and (not PHONE_CHARS.fullmatch(c) or not 7 <= sum(ch.isdigit() for ch in c) <= 15):
-        errors.append("Contact number must be a phone number, e.g. 0917 123 4567 or +63 917 123 4567.")
+    mobile = parse_mobile(d["contact"])
+    if mobile:
+        d["contact"] = mobile
+    else:
+        errors.append("Contact number must be an 11-digit mobile number, e.g. 0917 434 9999.")
     if d["order_date"]:
         this_year = local_today().year
         try:
@@ -289,25 +354,34 @@ def form_order():
         try:
             d["order_time"] = datetime.time.fromisoformat(d["order_time"]).strftime("%H:%M")
         except ValueError:
-            errors.append("Time must look like 14:30.")
+            errors.append("Delivery time must look like 14:30.")
     if d["status"] not in STATUSES:
         errors.append("Pick a status from the list.")
-    labels = {"total": "Total", "delivery_fee": "Delivery fee", "down_payment": "Down payment"}
-    money_ok = True
-    for k, label in labels.items():
-        raw = f.get(k, "").strip()
-        try:
-            if raw and not AMOUNT.fullmatch(raw):
-                raise ValueError
-            v = float(raw or 0)
-            if not math.isfinite(v) or v < 0 or v > MAX_AMOUNT:
-                raise ValueError
-            d[k] = round(v, 2)
-        except ValueError:
-            d[k], money_ok = raw, False
-            errors.append(f"{label} must be a number from 0 to {MAX_AMOUNT:,}.")
-    if money_ok and d["down_payment"] > d["total"] + d["delivery_fee"]:
-        errors.append("Down payment is more than total + delivery fee.")
+
+    before = len(errors)
+    d["typed_lines"], d["lines"] = form_lines(old_lines, errors)
+    d["items"], d["total"] = "", Decimal(0)
+    if len(errors) == before:
+        if d["lines"]:
+            d["items"] = ", ".join(f"{ln['qty']} × {ln['product_name']}" for ln in d["lines"])
+            d["total"] = sum(ln["qty"] * ln["unit_price"] for ln in d["lines"])
+            if d["total"] > MAX_AMOUNT:
+                errors.append(f"The order's price is over {MAX_AMOUNT:,}. Check the quantities.")
+        elif old and not old_lines:      # order from before products: keep its text and price
+            d["items"], d["total"] = old["items"], old["total"] or Decimal(0)
+        else:
+            errors.append("Add at least one product.")
+    products_ok = len(errors) == before
+
+    money = {}
+    for k, label in (("delivery_fee", "Delivery fee"), ("down_payment", "Down payment")):
+        d[k] = f.get(k, "").strip()
+        money[k] = parse_amount(d[k], label, errors)
+    fee, down = money["delivery_fee"], money["down_payment"]
+    if products_ok and fee is not None and down is not None and down > d["total"] + fee:
+        errors.append("Down payment is more than price + delivery fee.")
+    if not errors:
+        d.update(money)
     return d, errors
 
 # ---------- calendar ----------
@@ -365,22 +439,50 @@ def orders():
     if status in STATUSES:
         q += " AND status = %s"; args.append(status)
     if search:
-        q += " AND (customer_name ILIKE %s ESCAPE '\\' OR contact ILIKE %s ESCAPE '\\')"
+        # Contacts are stored as 0917 434 9999; also find them typed without spaces.
+        q += (" AND (customer_name ILIKE %s ESCAPE '\\' OR contact ILIKE %s ESCAPE '\\'"
+              " OR replace(contact, ' ', '') LIKE %s ESCAPE '\\')")
         like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        args += [like, like]
+        args += [like, like, like.replace(" ", "")]
     desc = (when == "past" and not date) or bool(search)
     q += " ORDER BY order_date {0}, order_time {0}".format("DESC" if desc else "ASC")
     rows = db().execute(q, args).fetchall()
     return render_template("orders.html", orders=rows, statuses=STATUSES, date=date,
                            status=status if status in STATUSES else "", q=search, when=when)
 
-@app.route("/orders/<int:oid>")
-@login_required
-def order_detail(oid):
+def get_order(oid):
+    """The order and its product lines, or a 404."""
     o = db().execute("SELECT * FROM orders WHERE id=%s", (oid,)).fetchone()
     if not o:
         abort(404)
-    return render_template("order_detail.html", o=o)
+    return o, db().execute("SELECT * FROM order_items WHERE order_id=%s ORDER BY id", (oid,)).fetchall()
+
+def save_lines(oid, lines):
+    with db().cursor() as cur:
+        cur.executemany(
+            "INSERT INTO order_items (order_id, product_id, product_name, unit_price, qty) "
+            "VALUES (%s,%s,%s,%s,%s)",
+            [(oid, ln["product_id"], ln["product_name"], ln["unit_price"], ln["qty"]) for ln in lines])
+
+def show_form(o, lines, old=None, old_lines=()):
+    """The order form. old = the saved order when editing."""
+    used = [ln["product_id"] for ln in old_lines]
+    products = db().execute("SELECT * FROM products WHERE active OR id = ANY(%s) ORDER BY lower(name)",
+                            (used,)).fetchall()
+    before_products = old if old and not old_lines else None
+    if not lines:
+        # One product: choose it already. Not on an older order, where it would replace the old text.
+        only = products[0] if len(products) == 1 and not old else None
+        lines = [{"product_id": only["id"] if only else "", "qty": 1,
+                  "unit_price": only["price"] if only else ""}]
+    return render_template("order_form.html", o=o, lines=lines, products=products, statuses=STATUSES,
+                           new=old is None, before_products=before_products)
+
+@app.route("/orders/<int:oid>")
+@login_required
+def order_detail(oid):
+    o, lines = get_order(oid)
+    return render_template("order_detail.html", o=o, lines=lines)
 
 @app.route("/orders/new", methods=["GET", "POST"])
 @login_required
@@ -391,49 +493,51 @@ def order_new():
         if errors:
             for e in errors:
                 flash(e)
-            return render_template("order_form.html", o=d, statuses=STATUSES, new=True), 400
-        db().execute("""INSERT INTO orders
-            (customer_name,contact,order_date,order_time,items,total,delivery_fee,
+            return show_form(d, d["typed_lines"]), 400
+        oid = db().execute("""INSERT INTO orders
+            (customer_name,contact,address,order_date,order_time,items,total,delivery_fee,
              down_payment,note,status,created_at)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
              d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
-             local_now().strftime("%Y-%m-%dT%H:%M")))
-        db().commit()
+             local_now().strftime("%Y-%m-%dT%H:%M"))).fetchone()["id"]
+        save_lines(oid, d["lines"])
+        db().commit()       # order and lines together, or neither
         flash("Order added.")
         return redirect(url_for("orders"))
-    pre = request.args.get("date", "")
     try:
-        pre = datetime.date.fromisoformat(pre).isoformat()
+        pre = datetime.date.fromisoformat(request.args.get("date", ""))
     except ValueError:
-        pre = ""
+        pre = local_today()
     # Every form field present (empty): a dict missing "items" makes Jinja fall back to dict.items.
-    blank = dict.fromkeys(("customer_name", "contact", "order_time", "items", "total",
-                           "delivery_fee", "down_payment", "note"), "") | {"status": "pending"}
-    return render_template("order_form.html", o=blank | {"order_date": pre} if pre else None,
-                           statuses=STATUSES, new=True)
+    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items",
+                           "delivery_fee", "down_payment", "note"), "")
+    return show_form(blank | {"status": "pending", "order_date": pre.isoformat()}, [])
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
 @login_required
 @admin_required
 def order_edit(oid):
-    o = db().execute("SELECT * FROM orders WHERE id=%s", (oid,)).fetchone()
-    if not o:
-        abort(404)
+    o, lines = get_order(oid)
     if request.method == "POST":
-        d, errors = form_order()
+        d, errors = form_order(o, lines)
         if errors:
             for e in errors:
                 flash(e)
-            return render_template("order_form.html", o=d, statuses=STATUSES, new=False), 400
-        db().execute("""UPDATE orders SET customer_name=%s,contact=%s,order_date=%s,order_time=%s,
-            items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
-            (d["customer_name"], d["contact"], d["order_date"], d["order_time"], d["items"],
-             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
+            return show_form(d, d["typed_lines"], o, lines), 400
+        # The UPDATE locks the order, so two people saving at once can't mix their product lines.
+        n = db().execute("""UPDATE orders SET customer_name=%s,contact=%s,address=%s,order_date=%s,
+            order_time=%s,items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
+            (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
+             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid)).rowcount
+        if n == 0:
+            abort(404)      # deleted by someone else in the meantime
+        db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
+        save_lines(oid, d["lines"])
         db().commit()
         flash("Order updated.")
         return redirect(url_for("order_detail", oid=oid))
-    return render_template("order_form.html", o=o, statuses=STATUSES, new=False)
+    return show_form(o, lines, o, lines)
 
 @app.route("/orders/<int:oid>/delete", methods=["POST"])
 @login_required
@@ -444,6 +548,65 @@ def order_delete(oid):
     db().commit()
     flash("Order deleted.")
     return redirect(url_for("orders"))
+
+# ---------- products ----------
+def form_product():
+    errors = []
+    name = " ".join(request.form.get("name", "").split())
+    raw = request.form.get("price", "").strip()
+    if not 1 <= len(name) <= 60:
+        errors.append("Product name is required (max 60 characters).")
+    price = parse_amount(raw, "Price", errors)
+    if price == 0:
+        errors.append("Price must be more than 0.")
+    return name, price, errors
+
+def products_page(typed=None, code=200):
+    rows = db().execute("SELECT * FROM products ORDER BY active DESC, lower(name)").fetchall()
+    return render_template("products.html", products=rows, typed=typed or {}), code
+
+def save_product(sql, args, name):
+    """Run one INSERT/UPDATE. Returns the row count, or None if the name is taken."""
+    try:
+        n = db().execute(sql, args).rowcount
+        db().commit()
+        return n
+    except psycopg.errors.UniqueViolation:
+        db().rollback()
+        flash(f"There is already a product called {name}.")
+        return None
+
+@app.route("/products", methods=["GET", "POST"])
+@login_required
+@admin_required
+def products():
+    if request.method == "GET":
+        return products_page()
+    name, price, errors = form_product()
+    for e in errors:
+        flash(e)
+    if errors or save_product("INSERT INTO products (name, price) VALUES (%s, %s)", (name, price), name) is None:
+        return products_page(request.form, 400)
+    flash(f"{name} added.")
+    return redirect(url_for("products"))
+
+@app.route("/products/<int:pid>", methods=["POST"])
+@login_required
+@admin_required
+def product_edit(pid):
+    name, price, errors = form_product()
+    for e in errors:
+        flash(e)
+    if errors:
+        return products_page(code=400)
+    n = save_product("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s",
+                     (name, price, "active" in request.form, pid), name)
+    if n is None:
+        return products_page(code=400)
+    if n == 0:
+        abort(404)
+    flash(f"{name} saved.")
+    return redirect(url_for("products"))
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)   # local dev only

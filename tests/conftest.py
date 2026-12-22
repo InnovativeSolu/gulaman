@@ -45,7 +45,8 @@ def app(pg_url, monkeypatch):
     import app as mod
     mod = importlib.reload(mod)            # runs init_db()
     with mod.connect() as con:
-        con.execute("TRUNCATE orders, login_failures RESTART IDENTITY")
+        con.execute("TRUNCATE orders, order_items, products, login_failures RESTART IDENTITY")
+        con.execute("INSERT INTO products (name, price) VALUES ('Gulaman', 300)")      # id 1
     mod.app.config["TESTING"] = True
     return mod
 
@@ -69,5 +70,5 @@ def viewer(app):
 
 
 ORDER = {"customer_name": "Ana", "contact": "0917 123 4567", "order_date": datetime.date.today().isoformat(),
-         "order_time": "10:00", "items": "2 gallons", "total": "600",
-         "delivery_fee": "50", "down_payment": "200", "note": "", "status": "pending"}
+         "order_time": "10:00", "address": "12 Mabini St", "product_id": "1", "qty": "2", "price": "300",
+         "delivery_fee": "50", "down_payment": "200", "note": "", "status": "pending"}      # price 600, total 450

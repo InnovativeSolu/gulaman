@@ -19,8 +19,13 @@ import sys
 import psycopg
 from psycopg.rows import dict_row
 
-COLS = ["id", "customer_name", "contact", "order_date", "order_time", "items", "total",
-        "delivery_fee", "down_payment", "note", "status", "created_at"]
+# In restore order: order_items points at the other two.
+TABLES = {
+    "products": ["id", "name", "price", "active"],
+    "orders": ["id", "customer_name", "contact", "address", "order_date", "order_time", "items", "total",
+               "delivery_fee", "down_payment", "note", "status", "created_at"],
+    "order_items": ["id", "order_id", "product_id", "product_name", "unit_price", "qty"],
+}
 KEEP = 30
 
 
@@ -33,39 +38,50 @@ def connect():
 
 def export(dest_dir):
     with connect() as con:
-        # bandit B608 is a false positive here: COLS is a fixed tuple of column names in this file; no user input
-        rows = con.execute(f"SELECT {', '.join(COLS)} FROM orders ORDER BY id").fetchall()  # nosec B608
+        # One snapshot for all tables, so an order saved meanwhile can't be half in the backup.
+        con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        data = {}
+        for t in TABLES:
+            # The live database gets new tables only when the app is deployed; until then, skip them.
+            if con.execute("SELECT to_regclass(%s) AS t", (t,)).fetchone()["t"] or t == "orders":
+                # bandit B608 is a false positive here: t is a fixed table name from this file; no user input
+                data[t] = con.execute(f"SELECT * FROM {t} ORDER BY id").fetchall()  # nosec B608
     os.makedirs(dest_dir, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
     path = os.path.join(dest_dir, f"gulaman-{stamp}.json")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"exported": stamp, "orders": rows}, f, ensure_ascii=False, indent=1,
+        json.dump({"exported": stamp, **data}, f, ensure_ascii=False, indent=1,
                   default=lambda v: str(v) if isinstance(v, decimal.Decimal) else v)
     os.replace(tmp, path)
     old = sorted(n for n in os.listdir(dest_dir) if n.startswith("gulaman-") and n.endswith(".json"))
     for n in old[:-KEEP]:
         os.remove(os.path.join(dest_dir, n))
-    print(f"Saved {len(rows)} orders to {path}")
+    print(f"Saved {len(data['orders'])} orders to {path}")
     return path
 
 
-def load(rows, source):
+def load(data, source):
+    """data: {table: rows}. Backups from before products have only "orders"."""
     with connect() as con:
-        n = con.execute("SELECT count(*) AS n FROM orders").fetchone()["n"]
-        if n:
-            sys.exit(f"backup: orders table already has {n} rows; refusing to load {source} "
-                     "on top. Restore only into an empty database.")
-        with con.cursor() as cur:
-            cur.executemany(
-                # bandit B608 is a false positive here: fixed column names; the values go in as %s parameters
-                f"INSERT INTO orders ({', '.join(COLS)}) OVERRIDING SYSTEM VALUE "  # nosec B608
-                f"VALUES ({', '.join(['%s'] * len(COLS))})",
-                [[r.get(c) for c in COLS] for r in rows])
-        # keep new ids above the restored ones
-        con.execute("SELECT setval(pg_get_serial_sequence('orders', 'id'), "
-                    "GREATEST((SELECT max(id) FROM orders), 1))")
-    print(f"Loaded {len(rows)} orders from {source}")
+        for t, cols in TABLES.items():
+            rows = data.get(t) or []
+            if not rows:
+                continue
+            # bandit B608 is a false positive below: fixed table and column names; values go in as %s
+            n = con.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"]  # nosec B608
+            if n:
+                sys.exit(f"backup: {t} table already has {n} rows; refusing to load {source} "
+                         "on top. Restore only into an empty database.")
+            with con.cursor() as cur:
+                cur.executemany(
+                    f"INSERT INTO {t} ({', '.join(cols)}) OVERRIDING SYSTEM VALUE "  # nosec B608
+                    f"VALUES ({', '.join(['%s'] * len(cols))})",
+                    [[r.get(c) for c in cols] for r in rows])
+            # keep new ids above the restored ones
+            con.execute(f"SELECT setval(pg_get_serial_sequence('{t}', 'id'), "  # nosec B608
+                        f"(SELECT max(id) FROM {t}))")
+    print(f"Loaded {len(data['orders'])} orders from {source}")
 
 
 def main():
@@ -77,11 +93,11 @@ def main():
     a = ap.parse_args()
     if a.restore:
         with open(a.restore, encoding="utf-8") as f:
-            load(json.load(f)["orders"], a.restore)
+            load(json.load(f), a.restore)
     elif a.from_sqlite:
         src = sqlite3.connect(f"file:{a.from_sqlite}?mode=ro", uri=True)
         src.row_factory = sqlite3.Row
-        load([dict(r) for r in src.execute("SELECT * FROM orders ORDER BY id")], a.from_sqlite)
+        load({"orders": [dict(r) for r in src.execute("SELECT * FROM orders ORDER BY id")]}, a.from_sqlite)
         src.close()
     else:
         export(a.dir)
