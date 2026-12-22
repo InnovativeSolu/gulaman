@@ -184,7 +184,7 @@ test.describe("admin", () => {
 test.describe("viewer", () => {
   test.use({ storageState: ".auth-viewer.json" });
 
-  test("read-only pages and no write access", async ({ page }, info) => {
+  test("pages without add, edit or delete", async ({ page }, info) => {
     await page.goto(JAN);                                      await checkPage(page, info, "viewer-calendar");
     await page.goto("/orders");                                await checkPage(page, info, "viewer-orders");
     await page.goto("/orders/1");                              await checkPage(page, info, "viewer-detail", { mask: MASK });

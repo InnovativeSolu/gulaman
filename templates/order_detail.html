@@ -25,6 +25,11 @@
       <button class="btn danger" type="submit">Delete</button>
     </form>
   </div>
+  {% elif next_status %}
+  <form method="post" class="actions" action="{{ url_for('order_status', oid=o['id']) }}"
+        data-confirm="Mark this order as {{ next_status }}? You can't undo this.">
+    <button type="submit" name="to" value="{{ next_status }}">Mark as {{ next_status }}</button>
+  </form>
   {% endif %}
 </div>
 {% endblock %}

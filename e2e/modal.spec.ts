@@ -234,14 +234,62 @@ test.describe("admin", () => {
 test.describe("viewer", () => {
   test.use({ storageState: ".auth-viewer.json" });
 
-  test("reads an order in the modal, without anything to write", async ({ page }, info) => {
+  test("reads an order in the modal, and can only mark it as the next step", async ({ page }, info) => {
     await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     await page.locator("[data-order]", { hasText: "Ana Reyes" }).locator("td").nth(3).click();
     await expect(modal(page)).toContainText("Gate code 1234");
-    await expect(modal(page).locator("form, input, select, textarea")).toHaveCount(0);
-    await expect(modal(page).getByRole("button")).toHaveCount(1);                  // only Close
+    await expect(modal(page).locator("input, select, textarea")).toHaveCount(0);
+    await expect(modal(page).getByRole("button")).toHaveText(["×", "Mark as delivered"]);
     await expect(modal(page).getByRole("link")).toHaveCount(0);
     await checkPage(page, info, "viewer-modal", { mask: ["dd.muted"], fullPage: false });
+  });
+
+  test("marks an order confirmed, then delivered, asking first", async ({ page, browser }) => {
+    const admin = await browser.newContext({ storageState: ".auth-admin.json" });
+    const name = `Steps ${test.info().project.name}`;
+    await admin.request.post("/orders/new", { form: { customer_name: name, contact: "09171234567", order_date: "2027-02-20",
+      product_id: 1, qty: 1, price: 300, delivery_fee: 0, down_payment: 0 } });
+    await page.goto(`/orders?q=${encodeURIComponent(name)}`);
+    const row = page.locator("[data-order]"), id = (await row.locator("a").getAttribute("href"))!.match(/\d+/)![0];
+    try {
+      await row.locator("td").nth(3).click();
+      page.once("dialog", d => d.dismiss());                                       // "no" changes nothing
+      await modal(page).getByRole("button", { name: "Mark as confirmed" }).click();
+      await expect(modal(page)).toContainText(/pending/i);
+      page.once("dialog", d => d.accept());
+      await modal(page).getByRole("button", { name: "Mark as confirmed" }).click();
+      await expect(page.locator("main > .flash")).toContainText("Order marked as confirmed.");
+      await expect(row).toContainText(/confirmed/i);
+      await page.goto(`/orders/${id}`);                                            // and on the order's own page
+      page.once("dialog", d => d.accept());
+      await page.getByRole("button", { name: "Mark as delivered" }).click();
+      await expect(page.locator("main > .flash")).toContainText("Order marked as delivered.");
+      await expect(page.getByRole("button", { name: /mark as/i })).toHaveCount(0);
+    } finally {
+      await admin.request.post(`/orders/${id}/delete`);
+      await admin.close();
+    }
+  });
+
+  test("an old screen cannot repeat a step: the modal says so", async ({ page, browser }) => {
+    const admin = await browser.newContext({ storageState: ".auth-admin.json" });
+    const name = `Stale ${test.info().project.name}`;
+    await admin.request.post("/orders/new", { form: { customer_name: name, contact: "09171234567", order_date: "2027-02-21",
+      product_id: 1, qty: 1, price: 300, delivery_fee: 0, down_payment: 0 } });
+    await page.goto(`/orders?q=${encodeURIComponent(name)}`);
+    const id = (await page.locator("[data-order] a").getAttribute("href"))!.match(/\d+/)![0];
+    try {
+      await page.locator("[data-order] td").nth(3).click();
+      await expect(modal(page).getByRole("button", { name: "Mark as confirmed" })).toBeVisible();
+      await admin.request.post(`/orders/${id}/status`, { form: { to: "confirmed" } });
+      page.once("dialog", d => d.accept());
+      await modal(page).getByRole("button", { name: "Mark as confirmed" }).click();
+      await expect(modal(page)).toContainText("Not changed: this order is already confirmed.");
+      await expect(modal(page).getByRole("button", { name: "Mark as delivered" })).toBeVisible();
+    } finally {
+      await admin.request.post(`/orders/${id}/delete`);
+      await admin.close();
+    }
   });
 
   test("phone: the orders scroll in their own box", async ({ page }) => {

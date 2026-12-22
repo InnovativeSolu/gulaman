@@ -26,6 +26,7 @@ ACCESS = {
     ("GET",  "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/delete"): ("login", "deny", "ok"),
+    ("POST", "/orders/<int:oid>/status"): ("login", "ok",  "ok"),
     ("GET",  "/products"):               ("login", "deny", "ok"),
     ("POST", "/products"):               ("login", "deny", "ok"),
     ("POST", "/products/save"):          ("login", "deny", "ok"),
@@ -34,6 +35,7 @@ ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
 # Valid form data, so a "deny" can only come from the permission check, never from validation.
 FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"},
+         "/orders/<int:oid>/status": {"to": "confirmed"},
          "/products": {"name": "Sago", "price": "50"},
          "/products/save": {"id": "1", "name": "Changed", "price": "1", "active": "1"}}
 CASES = [(m, r, role, want) for (m, r), wants in ACCESS.items()
@@ -176,6 +178,7 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
     for k in ORDER:
         got[f"form {k}"] = admin.post("/orders/new", data={**ORDER, k: value})
         got[f"form second {k}"] = admin.post("/orders/new", data={**ORDER, k: [ORDER[k], value]})
+    got["status"] = admin.post(f"/orders/{order_id}/status", data={"to": value})
     for k in ("name", "price"):
         got[f"product {k}"] = admin.post("/products", data={"name": "Sago", "price": "50", k: value})
     for k in ("id", "name", "price", "active"):
@@ -187,6 +190,31 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
 def test_odd_order_ids_are_404(real_errors, clients, oid):
     for url in (f"/orders/{oid}", f"/orders/{oid}/edit"):
         assert clients["admin"].get(url).status_code == 404
+
+
+def test_viewer_can_only_move_an_order_one_step_forward(app, viewer, order_id):
+    before = rows(app)[0]
+    go = lambda to: viewer.post(f"/orders/{order_id}/status", data={"to": to, "total": "1", "customer_name": "X"})
+    status = lambda: rows(app)[0]["status"]
+    for bad in ("cancelled", "pending", "hacked", ""):
+        assert go(bad).status_code == 400
+    r = go("delivered")                                      # skipping a step
+    assert r.status_code == 409 and b"already pending" in r.data and status() == "pending"
+    assert go("confirmed").status_code == 302 and status() == "confirmed"
+    r = go("confirmed")                                      # double tap, or an old screen
+    assert r.status_code == 409 and b"already confirmed" in r.data and status() == "confirmed"
+    assert go("delivered").status_code == 302 and status() == "delivered"
+    assert go("confirmed").status_code == 409 and status() == "delivered"
+    assert rows(app)[0] == {**before, "status": "delivered"}  # nothing else can change this way
+    assert viewer.post("/orders/999/status", data={"to": "confirmed"}).status_code == 404
+
+
+def test_viewer_cannot_bring_back_a_cancelled_order(app, admin, viewer, order_id):
+    admin.post(f"/orders/{order_id}/edit", data={**ORDER, "status": "cancelled"})
+    assert b"Mark as" not in viewer.get(f"/orders/{order_id}").data
+    for to in ("confirmed", "delivered"):
+        assert viewer.post(f"/orders/{order_id}/status", data={"to": to}).status_code == 409
+    assert rows(app)[0]["status"] == "cancelled"
 
 
 def test_error_pages_do_not_leak_internals(real_errors, clients, monkeypatch):

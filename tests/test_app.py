@@ -25,7 +25,7 @@ def test_wrong_password_rejected(app):
     assert c.get("/orders").status_code == 302
 
 
-def test_viewer_is_read_only(viewer):
+def test_viewer_cannot_add_edit_or_delete(viewer):
     assert viewer.get("/orders").status_code == 200
     assert viewer.get("/orders/new").status_code == 403
     assert viewer.post("/orders/new", data=ORDER).status_code == 403
@@ -103,6 +103,19 @@ def test_edit_rejects_bad_order(app, admin):
     oid = rows(app)[0]["id"]
     r = admin.post(f"/orders/{oid}/edit", data={**ORDER, "order_date": "2323-12-31"})
     assert r.status_code == 400 and rows(app)[0]["order_date"] == ORDER["order_date"]
+
+
+def test_admin_save_keeps_a_status_a_viewer_moved_meanwhile(app, admin, viewer):
+    admin.post("/orders/new", data=ORDER)
+    assert b'name="status_was" value="pending"' in admin.get("/orders/1/edit").data
+    viewer.post("/orders/1/status", data={"to": "confirmed"})
+    old_screen = {**ORDER, "status": "pending", "status_was": "pending", "note": "call first"}
+    r = admin.post("/orders/1/edit", data={**old_screen, "price": "x"})         # an error keeps status_was too
+    assert r.status_code == 400 and b'name="status_was" value="pending"' in r.data
+    admin.post("/orders/1/edit", data=old_screen)
+    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("confirmed", "call first")
+    admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled"})    # a real change still counts
+    assert rows(app)[0]["status"] == "cancelled"
 
 
 def test_edit_rejects_unknown_status(app, admin):

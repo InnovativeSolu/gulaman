@@ -1,4 +1,4 @@
-"""Gulaman order-booking — internal Flask app (admin + view-only)."""
+"""Gulaman order-booking — internal Flask app (admin; viewer reads and moves orders forward)."""
 import calendar
 import contextlib
 import datetime
@@ -78,6 +78,7 @@ if BEHIND_PROXY:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 STATUSES = ["pending", "confirmed", "delivered", "cancelled"]
+NEXT_STATUS = {"pending": "confirmed", "confirmed": "delivered"}    # the only steps a viewer may take
 
 @app.before_request
 def _same_origin_posts():
@@ -535,7 +536,25 @@ def show_form(o, lines, old=None, old_lines=()):
 @login_required
 def order_detail(oid):
     o, lines = get_order(oid)
-    return render_template("order_detail.html", o=o, lines=lines)
+    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]))
+
+@app.route("/orders/<int:oid>/status", methods=["POST"])
+@login_required
+def order_status(oid):
+    """One step forward: pending -> confirmed -> delivered. Viewers may do this too, and nothing else."""
+    to = request.form.get("to", "")
+    before = next((s for s, n in NEXT_STATUS.items() if n == to), None)
+    if not before:
+        abort(400)
+    # Only from the step just before it, so a double tap or an old screen can't skip or undo a step.
+    n = db().execute("UPDATE orders SET status=%s WHERE id=%s AND status=%s", (to, oid, before)).rowcount
+    db().commit()
+    if n == 0:
+        o = get_order(oid)[0]
+        flash(f"Not changed: this order is already {o['status']}.")
+        return order_detail(oid), 409
+    flash(f"Order marked as {to}.")
+    return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/new", methods=["GET", "POST"])
 @login_required
@@ -574,6 +593,9 @@ def order_edit(oid):
     o, lines = get_order(oid)
     if request.method == "POST":
         d, errors = form_order(o, lines)
+        # Status left alone in the form: keep the current one, which a viewer may have moved meanwhile.
+        if d["status"] == request.form.get("status_was"):
+            d["status"] = o["status"]
         if errors:
             for e in errors:
                 flash(e)

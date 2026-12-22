@@ -45,6 +45,7 @@
     </dl>
     <p class="hint js-only">Total = price + delivery fee − down payment</p>
     {% if not new %}
+    <input type="hidden" name="status_was" value="{{ request.form.get('status_was', o['status']) }}">
     <label>Status
       <select name="status">
         {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o['status'] == s }}>{{ s|capitalize }}</option>{% endfor %}

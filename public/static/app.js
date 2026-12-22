@@ -131,7 +131,7 @@ setUpOrderForm(document.querySelector("form.order"));
     e.preventDefault();
     open(row.querySelector("a").href);
   });
-  // Save and Delete inside the modal: success refreshes the list, mistakes are shown in the modal.
+  // Save, Delete and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
   document.addEventListener("submit", function (e) {
     var form = e.target, mine = opened;
     if (e.defaultPrevented || !modal.contains(form)) return;
@@ -149,7 +149,7 @@ setUpOrderForm(document.querySelector("form.order"));
       fill();
     }
     modal.setAttribute("aria-busy", "true");
-    fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)), redirect: "manual" })
+    fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form, e.submitter)), redirect: "manual" })
       .then(function (r) {
         if (r.type === "opaqueredirect") {
           // Not while another order is being edited: that would throw away what was typed.
