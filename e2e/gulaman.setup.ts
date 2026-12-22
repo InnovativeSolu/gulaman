@@ -58,6 +58,17 @@ setup("log in and seed orders", async ({ browser }) => {
       await expect(admin.locator("[data-order]")).toContainText(o.status);
     }
   }
+  for (const [name, role] of [["ana.cruz", "viewer"], ["ben", "admin"]]) {
+    await admin.goto("/accounts");
+    await admin.getByLabel("Username").fill(name);
+    await admin.getByLabel("Password", { exact: false }).first().fill(`e2e-${name}-pass`);
+    await admin.getByLabel("Role").selectOption(role);
+    await admin.getByRole("button", { name: "Create account" }).click();
+    await expect(admin.locator("body")).toContainText(`Account ${name} created.`);
+  }
+  admin.once("dialog", d => d.accept());
+  await admin.getByRole("region", { name: "ben" }).getByRole("button", { name: "Turn off" }).click();
+  await expect(admin.locator("body")).toContainText("Account ben is turned off.");
   const viewer = await (await browser.newContext()).newPage();
   await login(viewer, VIEWER, ".auth-viewer.json");
 });

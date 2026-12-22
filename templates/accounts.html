@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_pager.html" import pager %}
+{# The password can be read while typing it: the admin has to pass it on. #}
+{% macro password_box(label) %}<label>{{ label }} <input name="password" minlength="10" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" required><span class="hint">At least 10 characters</span></label>{% endmacro %}
+{% block content %}
+<h1>Accounts</h1>
+<form method="post" action="{{ url_for('accounts') }}" class="card newaccount" autocomplete="off">
+  <h2>New account</h2>
+  <div class="row">
+    <label>Username <input name="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" title="Letters, numbers, dots, dashes and underscores, no spaces" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ new.get('username', '') }}" required></label>
+    {{ password_box('Password') }}
+    <label>Role
+      <select name="role">
+        <option value="viewer">Viewer</option>
+        <option value="admin" {{ 'selected' if new.get('role') == 'admin' }}>Admin</option>
+      </select>
+    </label>
+  </div>
+  <p class="hint">A viewer reads the orders and marks them confirmed or delivered. An admin can do everything, also on this page.</p>
+  <button type="submit">Create account</button>
+</form>
+{% for a in accounts %}
+<section class="card account{{ ' off' if not a['active'] }}" aria-label="{{ a['username'] }}">
+  <h2>{{ a['username'] }} <span class="pill role">{{ a['role'] }}</span>{% if not a['active'] %} <span class="pill cancelled">Turned off</span>{% endif %}</h2>
+  <p class="hint made">Created {{ a['created_at']|stamp }} by {{ a['made_by'] or '(not recorded)' }}</p>
+  <div class="actions">
+    <details>
+      <summary class="btn">New password</summary>
+      <form method="post" action="{{ url_for('account_password', aid=a['id']) }}" autocomplete="off">
+        {{ password_box('New password for ' ~ a['username']) }}
+        <button type="submit">Save password</button>
+      </form>
+    </details>
+    {% if a['username'] == session.get('user') %}<span class="muted">This is you</span>
+    {% else %}
+    <form method="post" action="{{ url_for('account_active', aid=a['id']) }}"{% if a['active'] %} data-confirm="Turn off {{ a['username'] }}? They are logged out at once and can't log in. You can turn it on again."{% endif %}>
+      <button class="btn{{ ' danger' if a['active'] }}" name="to" value="{{ 'off' if a['active'] else 'on' }}">{{ 'Turn off' if a['active'] else 'Turn on' }}</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+{% else %}
+<p class="empty-state">No accounts yet. Give each person their own, so the Activity page can say who did what.</p>
+{% endfor %}
+{{ pager('accounts', page, last) }}
+<p class="muted">The shared logins “admin” and “viewer” also work. Their passwords are in the app's settings, not here, and their changes are listed as “admin” or “viewer”.</p>
+{% endblock %}

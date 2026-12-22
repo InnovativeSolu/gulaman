@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_pager.html" import pager %}
+{% block content %}
+<h1>Activity</h1>
+<p class="muted">{% if oid is not none %}Changes to order #{{ oid }} only. <a href="{{ url_for('activity') }}">Show everything</a>{% else %}Every change to orders, products and accounts, newest first.{% endif %}</p>
+{% if rows %}
+<ul class="card activity">
+  {% for r in rows %}
+  <li{{ ' data-order' if r['kind'] == 'order' }}>
+    <p><strong>{{ r['who'] }}</strong> {{ r['action'] }} {{ r['kind'] }}
+      {% if r['kind'] == 'order' %}<a href="{{ url_for('order_detail', oid=r['ref']) }}">#{{ r['ref'] }} ({{ r['name'] }})</a>{% else %}<b>{{ r['name'] }}</b>{% endif %}
+      <span class="when">{{ r['at']|stamp }}</span></p>
+    {% if r['changes'] %}<ul>{% for c in r['changes'].split('\n') %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{{ pager('activity', page, last, {'order': oid} if oid is not none else {}) }}
+{% else %}
+<p class="empty-state">{{ 'No changes recorded for this order.' if oid is not none else 'Nothing recorded yet. Changes made from now on are listed here.' }}</p>
+{% endif %}
+{% include "_order_modal.html" %}
+{% endblock %}

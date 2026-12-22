@@ -484,14 +484,19 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
     """The live database has the old orders table; starting the new app must add to it, not fail or lose rows."""
     import importlib
     with app.connect() as con:
-        con.execute("DROP TABLE order_items, products, schema_done")
+        con.execute("DROP TABLE order_items, products, accounts, activity, schema_done")
         con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN form_id, DROP COLUMN deleted_at")
         con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('Old', '2026-12-22', 'x', 5)")
     mod = importlib.reload(app)
     mod.init_db()                                             # and again: every cold start runs it
     assert rows(mod)[0]["form_id"] is None
     assert rows(mod)[0]["customer_name"] == "Old" and rows(mod)[0]["address"] is None
-    assert rows(mod, "products") == []
+    assert rows(mod, "products") == [] and rows(mod, "accounts") == [] and rows(mod, "activity") == []
+    c = mod.app.test_client()
+    c.post("/login", data={"username": "admin", "password": "admin-pass-1"})
+    assert b"by (not recorded)" in c.get("/orders/1").data and b"Last change" not in c.get("/orders/1").data
+    assert c.post("/orders/1/status", data={"to": "confirmed"}).status_code == 302           # an old order goes on as usual
+    assert b"by admin" in c.get("/orders/1").data
 
 
 def test_delete_missing_is_404(admin):
@@ -606,7 +611,8 @@ def test_backup_export_restore_and_sqlite_import(app, admin, tmp_path, monkeypat
     import sqlite3
 
     import backup
-    empty = "TRUNCATE orders, order_items, products RESTART IDENTITY"
+    empty = "TRUNCATE orders, order_items, products, accounts, activity RESTART IDENTITY"
+    admin.post("/accounts", data={"username": "ana.cruz", "password": "long-enough-0", "role": "viewer"})
     _add(admin, customer_name="Ana", address="Peñafrancia\nñ")
     _add(admin, customer_name="Ben", qty="1", price="99.95", down_payment="0")
     saved = {t: rows(app, t) for t in backup.TABLES}

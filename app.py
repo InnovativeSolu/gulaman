@@ -10,7 +10,7 @@ import re
 import secrets
 import sys
 from decimal import Decimal
-from functools import wraps
+from functools import cache, wraps
 from itertools import zip_longest
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -30,6 +30,7 @@ from flask import (
 from psycopg.rows import dict_row
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 # Business day follows the shop's clock, not the server's (Vercel runs on UTC).
@@ -60,6 +61,7 @@ def _required(name, min_len):
     return v
 
 SECRET_KEY = _required("GULAMAN_SECRET", 32)
+# The two shared logins. Everyone else has a row in accounts, made by an admin on the Accounts page.
 USERS = {
     "admin":  {"pw": _required("GULAMAN_ADMIN_PW", 10),  "role": "admin"},
     "viewer": {"pw": _required("GULAMAN_VIEWER_PW", 10), "role": "viewer"},
@@ -196,6 +198,26 @@ CREATE TABLE IF NOT EXISTS order_items (
     qty          INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS order_items_order_idx ON order_items (order_id);
+CREATE TABLE IF NOT EXISTS accounts (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    username   TEXT NOT NULL UNIQUE,         -- always lower case; never "admin" or "viewer" (see USERS)
+    role       TEXT NOT NULL,
+    pw_hash    TEXT NOT NULL,
+    active     BOOLEAN NOT NULL DEFAULT TRUE,
+    mark       TEXT NOT NULL,                -- random, stored in each session: a new one ends this account's logins
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS activity (        -- the audit log: the app only ever adds to it
+    id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    at      TEXT NOT NULL,
+    who     TEXT NOT NULL,
+    action  TEXT NOT NULL,
+    kind    TEXT NOT NULL,                   -- order, product or account
+    ref     BIGINT NOT NULL,                 -- its id
+    name    TEXT NOT NULL,                   -- customer, product or username at that time
+    changes TEXT NOT NULL                    -- one line per field
+);
+CREATE INDEX IF NOT EXISTS activity_ref_idx ON activity (kind, ref);
 CREATE TABLE IF NOT EXISTS login_failures (
     id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ip       TEXT NOT NULL,
@@ -220,11 +242,17 @@ def init_db():
 init_db()   # once per cold start
 
 # ---------- auth ----------
+def find_account(username):
+    """The shared login or the account with this name, unless it is turned off."""
+    return USERS.get(username) or db().execute(
+        "SELECT * FROM accounts WHERE username = %s AND active", (username,)).fetchone()
+
 @app.before_request
 def _drop_old_sessions():
-    if "user" in session:
-        acct = USERS.get(session["user"])
-        if not acct or session.get("mark") != acct["mark"]:
+    """Checked on every request, so a new password or turning an account off works at once."""
+    if "user" in session and request.endpoint != "static":
+        acct = find_account(session["user"])
+        if not acct or (session.get("mark"), session.get("role")) != (acct["mark"], acct["role"]):
             session.clear()
 
 def login_required(f):
@@ -242,6 +270,16 @@ def admin_required(f):
             abort(403)
         return f(*a, **k)
     return w
+
+@cache
+def _no_hash():
+    return generate_password_hash(secrets.token_hex(16))
+
+def password_ok(acct, pw):
+    """An unknown name takes as long as a wrong password, so the time does not tell which names exist."""
+    if acct and "pw" in acct:
+        return hmac.compare_digest(pw.encode(), acct["pw"].encode())
+    return check_password_hash(acct["pw_hash"] if acct else _no_hash(), pw) and acct is not None
 
 # Login throttle, stored in the DB because serverless instances share no memory:
 # 5 failures per IP, and 30 per username from all IPs (slows distributed guessing;
@@ -276,15 +314,15 @@ def _end_attempt(aid, failed):
 def login():
     if request.method == "POST":
         ip = request.remote_addr or "?"
-        u = request.form.get("username", "").strip()[:50]
+        u = request.form.get("username", "").strip().lower()[:50]
         aid, allowed = _begin_attempt(ip, u)
         if not allowed:
             _end_attempt(aid, failed=False)
             flash("Too many failed logins. Try again in 15 minutes.")
             return render_template("login.html"), 429
         p = request.form.get("password", "")
-        acct = USERS.get(u)
-        if acct and hmac.compare_digest(p.encode(), acct["pw"].encode()):
+        acct = find_account(u)
+        if password_ok(acct, p):
             _end_attempt(aid, failed=False)
             session.clear()
             session["user"] = u
@@ -299,6 +337,132 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+# ---------- activity log ----------
+def log(action, kind, ref, name, changes=()):
+    """Notes who did what. Call it before the commit of the change itself, so there is never one without the other."""
+    db().execute("INSERT INTO activity (at, who, action, kind, ref, name, changes) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                 (now_text(), session["user"], action, kind, ref, name, "\n".join(changes)))
+
+def differences(old, new, fields):
+    """[(label, before, after)] of the fields that differ, as text. fields = [(key, label, how to show it)].
+    Empty, missing and 0 are the same."""
+    def text(show, v):
+        return " / ".join(show(v).splitlines())       # one line per field in the log
+    return [(label, text(show, old.get(k)), text(show, new.get(k))) for k, label, show in fields
+            if (old.get(k) or "") != (new.get(k) or "")]
+
+def plain(v):
+    return str(v or "")
+
+def yes_no(v):
+    return "yes" if v else "no"
+
+def before_after(old, new, fields):
+    return [f"{label}: {was or 'empty'} → {now or 'empty'}" for label, was, now in differences(old, new, fields)]
+
+def filled_in(new, fields):
+    return [f"{label}: {now}" for label, _, now in differences({}, new, fields)]
+
+@app.route("/activity")
+@login_required
+@admin_required
+def activity():
+    """Every change, newest first. ?order= = only those of one order."""
+    raw = request.args.get("order", "")
+    oid = int(raw) if re.fullmatch(r"[0-9]{1,18}", raw) else None
+    where, args = ("kind = 'order' AND ref = %s", [oid]) if oid is not None else ("TRUE", [])     # fixed text only
+    count = db().execute("SELECT count(*) AS n FROM activity WHERE " + where, args).fetchone()["n"]  # nosec B608
+    page, last = page_of(count)
+    rows = db().execute("SELECT * FROM activity WHERE " + where + " ORDER BY id DESC LIMIT %s OFFSET %s",  # nosec B608
+                        [*args, PER_PAGE, (page - 1) * PER_PAGE]).fetchall()
+    return render_template("activity.html", rows=rows, page=page, last=last, oid=oid)
+
+# ---------- accounts ----------
+ROLES = ("viewer", "admin")
+USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{2,29}")
+
+def check_new_password(pw, errors):
+    if not 10 <= len(pw) <= 200:
+        errors.append("The password must have at least 10 characters (200 at most).")
+    elif pw != pw.strip():
+        errors.append("The password can't start or end with a space.")
+    elif pw.isdigit() or len(set(pw)) < 5:
+        errors.append("This password is too easy to guess. Use letters too, or a few words.")
+
+def accounts_page(errors=(), new=None):
+    """new = what was typed, shown again after an error (never the password)."""
+    for e in errors:
+        flash(e)
+    page, last = page_of(db().execute("SELECT count(*) AS n FROM accounts").fetchone()["n"])
+    rows = db().execute(
+        "SELECT id, username, role, active, created_at, (SELECT who FROM activity WHERE kind = 'account' AND ref = accounts.id "
+        "AND action = 'created') AS made_by FROM accounts ORDER BY active DESC, username LIMIT %s OFFSET %s",
+        (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
+    return render_template("accounts.html", accounts=rows, new=new or {}, page=page, last=last), 400 if errors else 200
+
+def get_account(aid):
+    return db().execute("SELECT * FROM accounts WHERE id=%s FOR UPDATE", (aid,)).fetchone() or abort(404)
+
+@app.route("/accounts", methods=["GET", "POST"])
+@login_required
+@admin_required
+def accounts():
+    if request.method == "GET":
+        return accounts_page()
+    name, role, pw = request.form.get("username", "").strip().lower(), request.form.get("role", ""), request.form.get("password", "")
+    errors = []
+    if not USERNAME.fullmatch(name):
+        errors.append("The username must be 3 to 30 letters or numbers. Dots, dashes and underscores are fine too, no spaces.")
+    if role not in ROLES:
+        errors.append("Pick viewer or admin.")
+    check_new_password(pw, errors)
+    if not errors:
+        row = None if name in USERS else db().execute(
+            "INSERT INTO accounts (username, role, pw_hash, mark, created_at) VALUES (%s,%s,%s,%s,%s) "
+            "ON CONFLICT (username) DO NOTHING RETURNING id",
+            (name, role, generate_password_hash(pw), secrets.token_hex(16), now_text())).fetchone()
+        if row:
+            log("created", "account", row["id"], name, [f"Role: {role}"])
+            db().commit()
+            flash(f"Account {name} created. Tell them the username and the password: it is not shown again.")
+            return redirect(url_for("accounts"))
+        errors.append(f"There is already an account called {name}.")
+    return accounts_page(errors, new={"username": name[:30], "role": role})
+
+@app.route("/accounts/<int:aid>/password", methods=["POST"])
+@login_required
+@admin_required
+def account_password(aid):
+    a, pw, errors = get_account(aid), request.form.get("password", ""), []
+    check_new_password(pw, errors)
+    if errors:
+        return accounts_page([f"Password of {a['username']} not changed.", *errors])
+    mark = secrets.token_hex(16)
+    db().execute("UPDATE accounts SET pw_hash=%s, mark=%s WHERE id=%s", (generate_password_hash(pw), mark, aid))
+    log("reset the password of", "account", aid, a["username"])
+    db().commit()
+    if a["username"] == session["user"]:
+        session["mark"] = mark              # stay logged in here; every other login of this account ends
+    flash(f"New password set for {a['username']}. Their old logins have ended.")
+    return redirect(url_for("accounts"))
+
+@app.route("/accounts/<int:aid>/active", methods=["POST"])
+@login_required
+@admin_required
+def account_active(aid):
+    a, to = get_account(aid), request.form.get("to")
+    if to not in ("on", "off"):
+        abort(400)
+    if a["username"] == session["user"]:
+        return accounts_page(["You can't turn off the account you are using."])
+    if a["active"] != (to == "on"):
+        # A new mark both ways: logins from before stay ended when the account is turned on again.
+        db().execute("UPDATE accounts SET active=%s, mark=%s WHERE id=%s", (to == "on", secrets.token_hex(16), aid))
+        log(f"turned {to}", "account", aid, a["username"])
+        db().commit()
+    flash(f"Account {a['username']} is turned {to}.")
+    return redirect(url_for("accounts"))
 
 # ---------- helpers ----------
 def peso(v):
@@ -623,15 +787,14 @@ def fingerprint(o, lines):
     said += [[ln["product_id"], money(ln["unit_price"]), ln["qty"]] for ln in lines]
     return hashlib.sha256(repr(said).encode()).hexdigest()[:16]
 
+ORDER_FIELDS = [("customer_name", "Customer", plain), ("contact", "Contact", plain), ("address", "Delivery address", plain),
+                ("order_date", "Date", mdy), ("order_time", "Time", ampm), ("items", "Products", plain), ("note", "Note", plain),
+                ("total", "Price", peso), ("delivery_fee", "Delivery fee", peso), ("down_payment", "Down payment", peso)]
+STATUS_FIELD = ("status", "Status", plain)
+
 def saved_now(o, d):
     """What the saved order o has where the typed form d says something else."""
-    text = {"customer_name": "Customer", "contact": "Contact", "address": "Delivery address", "order_date": "Date",
-            "order_time": "Time", "items": "Products", "note": "Note"}
-    money = {"total": "Price", "delivery_fee": "Delivery fee", "down_payment": "Down payment"}
-    shown = {"order_date": mdy, "order_time": ampm}
-    parts = [f"{label}: {shown.get(k, str)(o[k]) if o[k] else 'empty'}"
-             for k, label in text.items() if (o[k] or "") != (d[k] or "")]
-    return "; ".join(parts + [f"{label}: {peso(o[k])}" for k, label in money.items() if (o[k] or 0) != d[k]])
+    return "; ".join(f"{label}: {was or 'empty'}" for label, was, _ in differences(o, d, ORDER_FIELDS))
 
 def show_form(o, lines, old=None, old_lines=(), **hidden):
     """The order form. old = the saved order when editing. hidden = form_id, seen, status_was."""
@@ -653,7 +816,11 @@ def show_form(o, lines, old=None, old_lines=(), **hidden):
 @login_required
 def order_detail(oid):
     o, lines = get_order(oid, deleted=session["role"] == "admin")
-    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]))
+    made = db().execute("SELECT who FROM activity WHERE kind='order' AND ref=%s AND action='created'", (oid,)).fetchone()
+    changed = db().execute("SELECT at, who FROM activity WHERE kind='order' AND ref=%s AND action<>'created' "
+                           "ORDER BY id DESC LIMIT 1", (oid,)).fetchone()
+    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]),
+                           made_by=made["who"] if made else None, changed=changed)
 
 @app.route("/orders/<int:oid>/status", methods=["POST"])
 @login_required
@@ -664,9 +831,12 @@ def order_status(oid):
     if not before:
         abort(400)
     # Only from the step just before it, so a double tap or an old screen can't skip or undo a step.
-    n = db().execute("UPDATE orders SET status=%s WHERE id=%s AND status=%s AND deleted_at IS NULL", (to, oid, before)).rowcount
+    row = db().execute("UPDATE orders SET status=%s WHERE id=%s AND status=%s AND deleted_at IS NULL RETURNING customer_name",
+                       (to, oid, before)).fetchone()
+    if row:
+        log("changed", "order", oid, row["customer_name"], [f"Status: {before} → {to}"])
     db().commit()
-    if n == 0:
+    if not row:
         o = get_order(oid)[0]
         flash(f"Not changed: this order is already {o['status']}.")
         return order_detail(oid), 409
@@ -704,7 +874,8 @@ def order_new():
                   f"{', deleted since' if o['deleted_at'] else ''}. If this is another order, press Add order again.")
             return show_form(d, d["typed_lines"], form_id=secrets.token_hex(16)), 409
         save_lines(row["id"], d["lines"])
-        db().commit()       # order and lines together, or neither
+        log("created", "order", row["id"], d["customer_name"], filled_in(d, ORDER_FIELDS))
+        db().commit()       # order, lines and log together, or none
         flash("Order added.")
         return redirect(url_for("calendar_view", day=d["order_date"]))
     try:
@@ -746,6 +917,8 @@ def order_edit(oid):
          d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
     db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
     save_lines(oid, d["lines"])
+    if changes := before_after(o, d, [*ORDER_FIELDS, STATUS_FIELD]):
+        log("changed", "order", oid, d["customer_name"], changes)
     db().commit()
     flash("Order updated.")
     return redirect(url_for("order_detail", oid=oid))
@@ -755,8 +928,9 @@ def order_edit(oid):
 @admin_required
 def order_delete(oid):
     """Hides the order everywhere; the row stays, so it can be restored."""
-    get_order(oid, lock=True)
+    o, _ = get_order(oid, lock=True)
     db().execute("UPDATE orders SET deleted_at=%s WHERE id=%s", (now_text(), oid))
+    log("deleted", "order", oid, o["customer_name"])
     db().commit()
     flash("Order deleted. To restore it: Orders, Filters, status Deleted.")
     return redirect(url_for("orders"))
@@ -768,11 +942,14 @@ def order_restore(oid):
     o, _ = get_order(oid, lock=True, deleted=True)
     if o["deleted_at"]:
         db().execute("UPDATE orders SET deleted_at=NULL WHERE id=%s", (oid,))
+        log("restored", "order", oid, o["customer_name"])
         db().commit()
     flash("Order restored.")
     return redirect(url_for("order_detail", oid=oid))
 
 # ---------- products ----------
+PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", peso), ("active", "Can be ordered", yes_no)]
+
 def clean_product(name, raw_price, errors):
     name = " ".join(name.split())
     if not 1 <= len(name) <= 60:
@@ -811,7 +988,8 @@ def products():
     name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), errors)
     if not errors:
         try:
-            db().execute("INSERT INTO products (name, price) VALUES (%s, %s)", (name, price))
+            row = db().execute("INSERT INTO products (name, price) VALUES (%s, %s) RETURNING id", (name, price)).fetchone()
+            log("created", "product", row["id"], name, [f"Price: {peso(price)}"])
             db().commit()
         except psycopg.errors.UniqueViolation:
             db().rollback()
@@ -838,9 +1016,17 @@ def products_save():
     clean = [(*clean_product(t["name"], t["price"], errors), t["active"], int(t["id"])) for t in typed]
     if not errors:
         try:
-            for row in clean:
-                if db().execute("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s AND deleted_at IS NULL", row).rowcount == 0:
+            saved = {p["id"]: p for p in db().execute(
+                "SELECT * FROM products WHERE id = ANY(%s) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+                ([row[3] for row in clean],))}
+            for name, price, active, pid in clean:
+                if pid not in saved:
                     abort(404)
+                now = {"name": name, "price": price, "active": active}
+                if changes := before_after(saved[pid], now, PRODUCT_FIELDS):
+                    db().execute("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s", (name, price, active, pid))
+                    log("changed", "product", pid, name, changes)
+                    saved[pid] = now
             db().commit()
         except psycopg.errors.UniqueViolation:
             db().rollback()
@@ -857,6 +1043,7 @@ def product_deleted(pid, at):
         abort(404)
     if bool(p["deleted_at"]) != bool(at):
         db().execute("UPDATE products SET deleted_at=%s WHERE id=%s", (at, pid))
+        log("deleted" if at else "restored", "product", pid, p["name"])
         db().commit()
     flash(f"{p['name']} {'deleted. You can restore it at the bottom of this page' if at else 'restored'}.")
     return redirect(url_for("products"))

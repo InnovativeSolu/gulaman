@@ -34,13 +34,22 @@ ACCESS = {
     ("POST", "/products/save"):          ("login", "deny", "ok"),
     ("POST", "/products/<int:pid>/delete"): ("login", "deny", "ok"),
     ("POST", "/products/<int:pid>/restore"): ("login", "deny", "ok"),
+    ("GET",  "/accounts"):               ("login", "deny", "ok"),
+    ("POST", "/accounts"):               ("login", "deny", "ok"),
+    ("POST", "/accounts/<int:aid>/password"): ("login", "deny", "ok"),
+    ("POST", "/accounts/<int:aid>/active"): ("login", "deny", "ok"),
+    ("GET",  "/activity"):               ("login", "deny", "ok"),
 }
+TABLES = ("orders", "products", "accounts", "activity")
 ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
 # Valid form data, so a "deny" can only come from the permission check, never from validation.
 FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"},
          "/orders/<int:oid>/status": {"to": "confirmed"},
          "/products": {"name": "Sago", "price": "50"},
+         "/accounts": {"username": "newbie", "password": "long-enough-1", "role": "admin"},
+         "/accounts/<int:aid>/password": {"password": "long-enough-2"},
+         "/accounts/<int:aid>/active": {"to": "off"},
          "/products/save": {"id": "1", "name": "Changed", "price": "1", "active": "1"}}
 CASES = [(m, r, role, want) for (m, r), wants in ACCESS.items()
          for role, want in zip(ROLES, wants, strict=True)]
@@ -54,6 +63,7 @@ def rows(app, table="orders"):
 @pytest.fixture
 def order_id(app, admin):
     assert admin.post("/orders/new", data=ORDER).status_code == 302
+    assert admin.post("/accounts", data={"username": "ana.cruz", "password": "long-enough-0", "role": "viewer"}).status_code == 302
     return rows(app)[0]["id"]
 
 
@@ -70,8 +80,8 @@ def test_every_route_is_in_the_access_table(app):
 
 @pytest.mark.parametrize("method,rule,role,want", CASES)
 def test_access(app, clients, order_id, method, rule, role, want):
-    url = rule.replace("<int:oid>", str(order_id)).replace("<int:pid>", "1").replace("<path:filename>", "style.css")
-    before = rows(app), rows(app, "products")
+    url = rule.replace("<int:oid>", str(order_id)).replace("<int:pid>", "1").replace("<int:aid>", "1").replace("<path:filename>", "style.css")
+    before = [rows(app, t) for t in TABLES]
     r = clients[role].open(url, method=method, data=FORMS.get(rule))
     to_login = r.status_code == 302 and r.location.endswith("/login")
     if want == "login":
@@ -82,7 +92,7 @@ def test_access(app, clients, order_id, method, rule, role, want):
         assert r.status_code in (200, 302)
         assert not to_login or (method, rule) in PUBLIC_REDIRECTS
     if want != "ok":
-        assert (rows(app), rows(app, "products")) == before, "refused, but the data changed anyway"
+        assert [rows(app, t) for t in TABLES] == before, "refused, but the data changed anyway"
         assert b"Ana" not in r.data, "refused, but the page leaks order data"
 
 
@@ -188,6 +198,13 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
         got[f"product {k}"] = admin.post("/products", data={"name": "Sago", "price": "50", k: value})
     for k in ("id", "name", "price", "active"):
         got[f"save {k}"] = admin.post("/products/save", data={"id": "1", "name": "Sago", "price": "50", k: value})
+    for k in ("username", "password", "role"):
+        got[f"account {k}"] = admin.post("/accounts", data={"username": "ben", "password": "long-enough-1", "role": "viewer", k: value})
+    got["account password"] = admin.post("/accounts/1/password", data={"password": value})
+    got["account active"] = admin.post("/accounts/1/active", data={"to": value})
+    for k in ("page", "order"):
+        got[f"activity ?{k}"] = admin.get("/activity", query_string={k: value})
+    got["accounts ?page"] = admin.get("/accounts", query_string={"page": value})
     assert {k: r.status_code for k, r in got.items() if r.status_code >= 500} == {}
 
 
@@ -195,7 +212,8 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
 def test_odd_order_ids_are_404(real_errors, clients, oid):
     for url in (f"/orders/{oid}", f"/orders/{oid}/edit"):
         assert clients["admin"].get(url).status_code == 404
-    for url in (f"/orders/{oid}/restore", f"/products/{oid}/delete", f"/products/{oid}/restore"):
+    for url in (f"/orders/{oid}/restore", f"/products/{oid}/delete", f"/products/{oid}/restore",
+                f"/accounts/{oid}/password", f"/accounts/{oid}/active"):
         assert clients["admin"].post(url).status_code == 404
 
 

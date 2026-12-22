@@ -48,9 +48,14 @@ test.describe("admin", () => {
     await expect(page.locator("body")).toContainText(/contact number must be an 11-digit mobile number/i);
     await expect(page.locator("body")).toContainText(/price of gulaman must be a number/i);
     await checkPage(page, info, "admin-form-errors");
+  });
+
+  test("products, analytics, accounts, activity, not found", async ({ page }, info) => {
     await page.goto("/products");                              await checkPage(page, info, "admin-products");
     await page.goto("/analytics?year=2027&month=1");           await checkPage(page, info, "admin-analytics");
     await page.goto("/analytics?year=2031&month=5");           await checkPage(page, info, "admin-analytics-empty");
+    await page.goto("/accounts");                              await checkPage(page, info, "admin-accounts", { mask: [".made"] });
+    await page.goto("/activity?order=1");                      await checkPage(page, info, "admin-activity", { mask: [".when"] });
     await page.goto("/orders/999999");                         await checkPage(page, info, "admin-not-found");
     expect((await page.request.get("/orders/999999")).status()).toBe(404);
   });
@@ -363,7 +368,7 @@ test.describe("viewer", () => {
     await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "viewer-calendar");
     await page.goto("/orders");                                await checkPage(page, info, "viewer-orders");
     await page.goto("/orders/1");                              await checkPage(page, info, "viewer-detail", { mask: MASK });
-    for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i, /analytics/i])
+    for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i, /analytics/i, /accounts/i, /activity/i])
       await expect(page.getByRole("link", { name: label }).or(page.getByRole("button", { name: label }))).toHaveCount(0);
     expect((await page.request.get("/orders/new")).status()).toBe(403);
     expect((await page.request.get("/products")).status()).toBe(403);

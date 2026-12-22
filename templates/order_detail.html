@@ -9,7 +9,8 @@
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
     <dt>Delivery address</dt><dd>{{ o['address'] or '—' }}</dd>
     <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>
-    <dt>Created</dt><dd class="muted">{{ o['created_at']|stamp }}</dd>
+    <dt>Created</dt><dd class="muted">{{ o['created_at']|stamp }} by {{ made_by or '(not recorded)' }}</dd>
+    {% if changed %}<dt>Last change</dt><dd class="muted">{{ changed['at']|stamp }} by {{ changed['who'] }}</dd>{% endif %}
   </dl>
   <dl class="sums">
     {% for ln in lines %}<dt>{{ '{:,}'.format(ln['qty']) }} × {{ ln['product_name'] }} <span class="muted">at {{ ln['unit_price']|peso }}</span></dt><dd>{{ (ln['qty'] * ln['unit_price'])|peso }}</dd>
@@ -19,6 +20,7 @@
     <dt>Down payment</dt><dd>{{ '− ' if o['down_payment'] }}{{ o['down_payment']|peso }}</dd>
     <dt class="bal">Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>
   </dl>
+  {% if session.get('role') == 'admin' and (made_by or changed) %}<p class="hint"><a href="{{ url_for('activity', order=o['id']) }}">See all changes to this order</a></p>{% endif %}
   {% if o['deleted_at'] %}
   <form method="post" class="actions" action="{{ url_for('order_restore', oid=o['id']) }}"><button type="submit">Restore order</button></form>
   {% elif session.get('role') == 'admin' %}

@@ -25,6 +25,8 @@ TABLES = {
     "orders": ["id", "customer_name", "contact", "address", "order_date", "order_time", "items", "total",
                "delivery_fee", "down_payment", "note", "status", "created_at", "deleted_at"],
     "order_items": ["id", "order_id", "product_id", "product_name", "unit_price", "qty"],
+    "accounts": ["id", "username", "role", "pw_hash", "active", "mark", "created_at"],
+    "activity": ["id", "at", "who", "action", "kind", "ref", "name", "changes"],
 }
 KEEP = 30
 
@@ -53,6 +55,7 @@ def export(dest_dir):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"exported": stamp, **data}, f, ensure_ascii=False, indent=1,
                   default=lambda v: str(v) if isinstance(v, decimal.Decimal) else v)
+    os.chmod(tmp, 0o600)       # customers' data and password hashes: only for this user
     os.replace(tmp, path)
     old = sorted(n for n in os.listdir(dest_dir) if n.startswith("gulaman-") and n.endswith(".json"))
     for n in old[:-KEEP]:
