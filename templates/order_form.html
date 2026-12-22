@@ -4,11 +4,11 @@
   <label class="line-product">Product*
     <select name="product_id" {{ 'required' if not before_products }}>
       <option value="">Choose a product</option>
-      {% for p in products %}<option value="{{ p['id'] }}" data-price="{{ p['price'] }}" {{ 'selected' if p['id']|string == line['product_id']|string }}>{{ p['name'] }}{{ ' (hidden)' if not p['active'] }}</option>{% endfor %}
+      {% for p in products %}<option value="{{ p['id'] }}" data-price="{{ p['price'] }}" {{ 'selected' if p['id']|string == line['product_id']|string }}>{{ p['name'] }}{{ ' (deleted)' if p['deleted_at'] else ' (hidden)' if not p['active'] }}</option>{% endfor %}
     </select>
   </label>
   <label class="line-qty">Quantity* <input type="number" inputmode="numeric" step="1" min="1" max="10000" name="qty" value="{{ line['qty'] }}" required></label>
-  <label class="line-price">Price each ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="price" value="{{ line['unit_price'] }}" {{ 'required' if not before_products }}></label>
+  <label class="line-price">Price each ₱{{ '*' if new }} <input type="number" inputmode="decimal" step="0.01" min="0" name="price" value="{{ line['unit_price'] }}" {{ 'required' if new else 'readonly' }}></label>
   <button type="button" class="btn line-remove js-only" data-remove-line aria-label="Remove this product">&times;</button>
 </div>
 {% endmacro %}
@@ -33,17 +33,20 @@
       {% endif %}
       <div id="lines">{% for line in lines %}{{ line_row(line) }}{% endfor %}</div>
       <template id="line-template">{{ line_row({'product_id': '', 'qty': 1, 'unit_price': ''}) }}</template>
+      <p class="hint" id="merged" role="status"></p>
       <button type="button" class="btn js-only" data-add-line>+ Add another product</button>
+      {% if not new %}<p class="hint">Prices can't be changed once the order is made.</p>{% endif %}
     </fieldset>
     <div class="row">
       <label>Delivery fee ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="delivery_fee" value="{{ o['delivery_fee'] if o['delivery_fee'] is not none else '' }}" required><span class="hint">0 = free</span></label>
       <label>Down payment ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="down_payment" value="{{ o['down_payment'] if o['down_payment'] is not none else '' }}" required><span class="hint">0 = none yet</span></label>
     </div>
-    <dl class="sums js-only" data-old-price="{{ before_products['total'] if before_products else 0 }}">
-      <dt>Price</dt><dd><output id="sum-price"></output></dd>
-      <dt>Total</dt><dd class="bal"><output id="sum-total"></output></dd>
+    {# app.js puts a line per product above the delivery fee #}
+    <dl class="sums js-only" data-old-price="{{ before_products['total'] if before_products else 0 }}" data-old-items="{{ before_products['items'] if before_products }}">
+      <dt id="fee-line">Delivery fee</dt><dd id="sum-fee"></dd>
+      <dt>Down payment</dt><dd id="sum-down"></dd>
+      <dt class="bal">Total</dt><dd class="bal"><output id="sum-total"></output></dd>
     </dl>
-    <p class="hint js-only">Total = price + delivery fee − down payment</p>
     {% if not new %}
     <input type="hidden" name="status_was" value="{{ status_was or '' }}">
     <input type="hidden" name="seen" value="{{ seen or '' }}">
@@ -57,15 +60,10 @@
     {% if new %}<input type="hidden" name="form_id" value="{{ form_id }}">{% endif %}
     <div class="actions">
       <button type="submit">{{ 'Add order' if new else 'Save changes' }}</button>
-      <a class="btn" data-close href="{{ url_for('orders') if new else url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>
+      {% if new %}<a class="btn" data-close href="{{ url_for('calendar_view') }}">Cancel</a>
+      {% else %}<a class="btn" data-open href="{{ url_for('order_detail', oid=request.view_args['oid']) }}">Cancel</a>{% endif %}
     </div>
   </form>
-  {% if not new %}
-  <form method="post" class="delete" action="{{ url_for('order_delete', oid=request.view_args['oid']) }}"
-        data-confirm="Delete this order? This cannot be undone.">
-    <button class="btn danger" type="submit">Delete order</button>
-  </form>
-  {% endif %}
   {% endif %}
 </div>
 {% endblock %}

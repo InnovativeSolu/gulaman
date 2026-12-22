@@ -4,24 +4,28 @@
   <h1>{{ o['customer_name'] }}</h1>
   <p class="muted">{{ o['order_date']|mdy }} {{ o['order_time']|ampm }} &middot;
      <span class="pill {{ o['status'] }}">{{ o['status'] }}</span></p>
+  {% if o['deleted_at'] %}<p class="flash">This order is deleted. It is not on the calendar, in the lists or in the sales.</p>{% endif %}
   <dl>
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
     <dt>Delivery address</dt><dd>{{ o['address'] or '—' }}</dd>
-    <dt>Products</dt>
-    {% if lines %}<dd><ul class="sold">{% for ln in lines %}<li>{{ ln['qty'] }} × {{ ln['product_name'] }} <span class="muted">at {{ ln['unit_price']|peso }}</span></li>{% endfor %}</ul></dd>
-    {% else %}<dd>{{ o['items'] }}</dd>{% endif %}
-    <dt>Price</dt><dd>{{ o['total']|peso }}</dd>
-    <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso if o['delivery_fee'] else 'FREE' }}</dd>
-    <dt>Down payment</dt><dd>{{ o['down_payment']|peso }}</dd>
-    <dt>Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>
     <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>
     <dt>Created</dt><dd class="muted">{{ o['created_at']|stamp }}</dd>
   </dl>
-  {% if session.get('role') == 'admin' %}
+  <dl class="sums">
+    {% for ln in lines %}<dt>{{ '{:,}'.format(ln['qty']) }} × {{ ln['product_name'] }} <span class="muted">at {{ ln['unit_price']|peso }}</span></dt><dd>{{ (ln['qty'] * ln['unit_price'])|peso }}</dd>
+    {% else %}<dt>{{ o['items'] }}</dt><dd>{{ o['total']|peso }}</dd>
+    {% endfor %}
+    <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso if o['delivery_fee'] else 'FREE' }}</dd>
+    <dt>Down payment</dt><dd>{{ '− ' if o['down_payment'] }}{{ o['down_payment']|peso }}</dd>
+    <dt class="bal">Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>
+  </dl>
+  {% if o['deleted_at'] %}
+  <form method="post" class="actions" action="{{ url_for('order_restore', oid=o['id']) }}"><button type="submit">Restore order</button></form>
+  {% elif session.get('role') == 'admin' %}
   <div class="actions">
-    <a class="btn" href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>
+    <a class="btn primary" data-open href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>
     <form method="post" action="{{ url_for('order_delete', oid=o['id']) }}"
-          data-confirm="Delete this order? This cannot be undone.">
+          data-confirm="Delete this order? It leaves the calendar, the lists and the sales. You can restore it later.">
       <button class="btn danger" type="submit">Delete</button>
     </form>
   </div>

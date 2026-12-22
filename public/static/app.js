@@ -73,14 +73,19 @@ function contents(form) { return new URLSearchParams(new FormData(form)).toStrin
 // Products page: saving one of its two forms reloads the page, so ask before losing changes in the other.
 (function () {
   var add = document.querySelector("form.product"), list = document.querySelector("form.products");
-  if (!add || !list) return;
+  if (!add) return;
   function watch(form, other, question) {
     var before = contents(other);
     form.addEventListener("submit", function (e) {
       var changed = "unsaved" in other.dataset || contents(other) !== before;
-      if (changed && !window.confirm(question)) { e.preventDefault(); e.stopPropagation(); }
+      if (changed && !window.confirm(question)) { e.preventDefault(); e.stopImmediatePropagation(); }
     });
   }
+  document.querySelectorAll("form.other").forEach(function (form) {                // Delete and Restore
+    if (list) watch(form, list, "Your product changes on this page are not saved yet. Go on and lose them?");
+    watch(form, add, "The new product above is not added yet. Go on and lose it?");
+  });
+  if (!list) return;
   watch(add, list, "Your product changes below are not saved yet. Add the new product and lose them?");
   watch(list, add, "The new product above is not added yet. Save the changes and lose it?");
 })();
@@ -114,27 +119,65 @@ document.documentElement.classList.add("js");
 // The server works the total out again; this one is only for the person typing.
 function setUpOrderForm(form) {
   if (!form) return;
-  var rows = form.querySelector("#lines"), sums = form.querySelector(".sums");
+  var rows = form.querySelector("#lines"), sums = form.querySelector(".sums"), said = form.querySelector("#merged");
+  var keyed = null;                            // the product box being used with the keyboard
   var cents = function (v) { return Math.round((parseFloat(v) || 0) * 100); };
   var peso = function (c) {
     return (c < 0 ? "-" : "") + "₱" + (Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
   };
+  function quantity(row) { return parseInt(row.querySelector('[name="qty"]').value, 10) || 0; }
   function update() {
-    var price = 0, chosen = false;
+    var price = 0, fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
+    sums.querySelectorAll(".product-sum").forEach(function (e) { e.remove(); });
+    function line(name, each, amount) {
+      var dt = document.createElement("dt"), dd = document.createElement("dd"), small = document.createElement("span");
+      dt.className = dd.className = "product-sum";
+      small.className = "muted";
+      small.textContent = each;
+      dt.append(name + " ", small);
+      dd.textContent = peso(amount);
+      sums.insertBefore(dt, form.querySelector("#fee-line"));
+      sums.insertBefore(dd, form.querySelector("#fee-line"));
+      price += amount;
+    }
     rows.querySelectorAll(".line").forEach(function (r) {
-      if (!r.querySelector("select").value) return;
-      chosen = true;
-      price += cents(r.querySelector('[name="price"]').value) * (parseInt(r.querySelector('[name="qty"]').value, 10) || 0);
+      var product = r.querySelector("select"), each = cents(r.querySelector('[name="price"]').value);
+      if (product.value)
+        line(quantity(r).toLocaleString("en-US") + " × " + product.selectedOptions[0].text, "at " + peso(each), each * quantity(r));
     });
-    if (!chosen) price = cents(sums.dataset.oldPrice);
-    form.querySelector("#sum-price").textContent = peso(price);
-    form.querySelector("#sum-total").textContent =
-      peso(price + cents(form.elements.delivery_fee.value) - cents(form.elements.down_payment.value));
+    if (!sums.querySelector(".product-sum") && sums.dataset.oldItems) line(sums.dataset.oldItems, "", cents(sums.dataset.oldPrice));
+    form.querySelector("#sum-fee").textContent = fee ? peso(fee) : "FREE";
+    form.querySelector("#sum-down").textContent = (down ? "− " : "") + peso(down);
+    form.querySelector("#sum-total").textContent = peso(price + fee - down);
   }
+  // A product that is already in the order: add to the quantity there instead of keeping two rows.
+  function merge(row) {
+    var product = row.querySelector("select");
+    var same = Array.prototype.find.call(rows.querySelectorAll(".line"), function (r) {
+      return r !== row && r.querySelector("select").value === product.value;
+    });
+    if (!product.value || !same || !row.isConnected || row.merged) return;
+    row.merged = true;                         // moving the focus below comes back here
+    var box = same.querySelector('[name="qty"]');
+    box.value = quantity(same) + quantity(row);
+    said.textContent = product.selectedOptions[0].text + " was already in the order. Its quantity is now " + box.value + ".";
+    if (keyed && row.contains(document.activeElement)) box.focus();
+    row.remove();
+    update();
+  }
+  form.addEventListener("pointerdown", function () { keyed = null; });
+  form.addEventListener("keydown", function (e) { keyed = e.target; });
+  // Arrow keys pass over every product on the way, so with the keyboard only look when leaving the box.
+  form.addEventListener("focusout", function (e) {
+    var row = e.target.name === "product_id" && e.target.closest(".line");
+    if (row) setTimeout(function () { merge(row); });
+  });
   form.addEventListener("change", function (e) {
     if (e.target.name !== "product_id") return;
     e.target.closest(".line").querySelector('[name="price"]').value = e.target.selectedOptions[0].dataset.price || "";
+    said.textContent = "";
     update();
+    if (keyed !== e.target) merge(e.target.closest(".line"));
   });
   form.addEventListener("input", update);
   form.addEventListener("click", function (e) {
@@ -290,8 +333,9 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   });
 })();
 
-// Orders list: a click anywhere on an order opens it in a modal (admin: to edit, viewer: to read).
-// The modal shows the order's normal page, so without JavaScript the link simply goes there.
+// Orders list and calendar: a click anywhere on an order opens it in a modal. Its Edit button and the calendar's
+// "+ New order" (a[data-open]) show their form in the same modal.
+// The modal shows the normal page, so without JavaScript the link simply goes there.
 (function () {
   var modal = document.getElementById("order-modal");
   if (!modal || !modal.showModal) return;       // old browsers: the link opens the page itself
@@ -300,10 +344,10 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   // (The calendar has a short list without a box of its own.)
   if (list) list.scrollTop = sessionStorage.getItem("listTop") || 0;
   sessionStorage.removeItem("listTop");
-  function refresh() {
+  function refresh(to) {                       // to = another page to show instead
     if (list) sessionStorage.setItem("listTop", list.scrollTop);
     if (unsaved) sessionStorage.setItem("unsaved", unsaved);
-    stepBack(function () { location.reload(); });
+    stepBack(function () { if (to) location.assign(to); else location.reload(); });
   }
   // Back closes the modal instead of leaving the list: opening it adds a step to the browser's history,
   // closing it takes that step out again.
@@ -360,6 +404,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
     var form = body.querySelector("form.order");
     setUpOrderForm(form);
     before = form && !typed ? contents(form) : null;
+    if (!modal.contains(document.activeElement)) body.focus();      // the link or button used is gone
     modal.scrollTop = 0;
     return true;
   }
@@ -385,22 +430,22 @@ document.querySelectorAll(".plot").forEach(function (plot) {
       if (mayClose()) modal.close();
       return;
     }
-    var row = e.target.closest("[data-order]");
+    var link = e.target.closest("a[data-open]"), row = e.target.closest("[data-order]");
     // Leave new-tab clicks and text selection alone.
-    if (!row || e.ctrlKey || e.metaKey || e.shiftKey || String(window.getSelection())) return;
+    if (!(link || row) || e.ctrlKey || e.metaKey || e.shiftKey || (!link && String(window.getSelection()))) return;
     e.preventDefault();
-    open(row.querySelector("a").href);
+    if (!modal.open || mayClose()) open((link || row.querySelector("a")).href);
   });
   // Save, Delete and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
   document.addEventListener("submit", function (e) {
     var form = e.target, mine = opened;
     if (e.defaultPrevented || !modal.contains(form)) return;
     e.preventDefault();
-    var name = form.elements.customer_name ? form.elements.customer_name.value : "";
+    var name = form.elements.customer_name ? form.elements.customer_name.value : "", isNew = !!form.elements.form_id;
     // Runs fill() if this order is still the one in the modal. Otherwise another one was opened meanwhile.
     function answer(fill) {
-      if (mine !== opened) return tellUnsaved("Not saved: your changes to the order" + (name && " of " + name) +
-                                              ". Open it and try again.");
+      if (mine !== opened) return tellUnsaved(isNew ? "Not saved: the new order of " + name + ". Please add it again." :
+        "Not saved: your changes to the order" + (name && " of " + name) + ". Open it and try again.");
       modal.removeAttribute("aria-busy");
       reveal();                                // closed while saving: a failed save must still be seen
       fill();
@@ -413,10 +458,10 @@ document.querySelectorAll(".plot").forEach(function (plot) {
       });
     }
     modal.setAttribute("aria-busy", "true");
-    send(form, e.submitter, function () {
-      if (mine === opened || !modal.open) return refresh();
+    send(form, e.submitter, function (to) {
+      if (mine === opened || !modal.open) return refresh(isNew && to);      // a new order: the day it is on
       // Another order is open: refreshing now would throw away what was typed there.
-      modal.addEventListener("close", refresh, { once: true });
+      modal.addEventListener("close", function () { refresh(); }, { once: true });
     }, function (html, status) {
       answer(function () { if (!show(html, form.action, true)) failed(problem(status)); });
     }, failed);

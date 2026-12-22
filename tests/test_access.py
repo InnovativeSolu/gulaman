@@ -26,11 +26,14 @@ ACCESS = {
     ("GET",  "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/delete"): ("login", "deny", "ok"),
+    ("POST", "/orders/<int:oid>/restore"): ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/status"): ("login", "ok",  "ok"),
     ("GET",  "/analytics"):              ("login", "deny", "ok"),
     ("GET",  "/products"):               ("login", "deny", "ok"),
     ("POST", "/products"):               ("login", "deny", "ok"),
     ("POST", "/products/save"):          ("login", "deny", "ok"),
+    ("POST", "/products/<int:pid>/delete"): ("login", "deny", "ok"),
+    ("POST", "/products/<int:pid>/restore"): ("login", "deny", "ok"),
 }
 ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
@@ -67,7 +70,7 @@ def test_every_route_is_in_the_access_table(app):
 
 @pytest.mark.parametrize("method,rule,role,want", CASES)
 def test_access(app, clients, order_id, method, rule, role, want):
-    url = rule.replace("<int:oid>", str(order_id)).replace("<path:filename>", "style.css")
+    url = rule.replace("<int:oid>", str(order_id)).replace("<int:pid>", "1").replace("<path:filename>", "style.css")
     before = rows(app), rows(app, "products")
     r = clients[role].open(url, method=method, data=FORMS.get(rule))
     to_login = r.status_code == 302 and r.location.endswith("/login")
@@ -192,6 +195,8 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
 def test_odd_order_ids_are_404(real_errors, clients, oid):
     for url in (f"/orders/{oid}", f"/orders/{oid}/edit"):
         assert clients["admin"].get(url).status_code == 404
+    for url in (f"/orders/{oid}/restore", f"/products/{oid}/delete", f"/products/{oid}/restore"):
+        assert clients["admin"].post(url).status_code == 404
 
 
 def test_viewer_can_only_move_an_order_one_step_forward(app, viewer, order_id):

@@ -17,7 +17,7 @@ async function fillNew(page: Page, name = NAME) {
 async function create(page: Page, name = NAME) {
   await fillNew(page, name);
   await page.click(SAVE);
-  await expect(page).toHaveURL(/\/orders$/);
+  await expect(page).toHaveURL(/\/calendar\?day=/);
   return (await ids(page))[0];
 }
 
@@ -101,13 +101,13 @@ test.describe("admin", () => {
   test("saving after the session is gone says so, keeps the form, and changes nothing", async ({ page, context, browser }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
-    await page.fill('[name="price"]', "999");
+    await page.fill('[name="qty"]', "9");
     await context.clearCookies();
     await page.click(SAVE);
     await expect(page.locator("main > .flash")).toContainText("your login has ended");
-    await expect(page.locator('[name="price"]')).toHaveValue("999");
+    await expect(page.locator('[name="qty"]')).toHaveValue("9");
     const other = await browser.newContext({ storageState: ".auth-admin.json" });
-    expect(await (await other.request.get(`/orders/${id}`)).text()).not.toContain("999.00");
+    expect(await (await other.request.get(`/orders/${id}`)).text()).not.toContain("900.00");
     await other.close();
   });
 

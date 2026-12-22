@@ -1,5 +1,5 @@
 // Shared page checks (sweng template). checkPage() = the "look at it" rule, mechanised.
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -9,19 +9,19 @@ const SCREENS = path.join(process.env.HOME ?? ".", "sweng", "reports",
   path.basename(path.resolve(__dirname, "..")), "screens");
 
 /** The parts of the order form that every order needs. */
-export async function fillOrder(page: Page, name: string, price: string) {
-  await page.fill('[name="customer_name"]', name);
-  await page.fill('[name="contact"]', "0917 123 4567");
-  await page.selectOption('[name="product_id"]', { label: "Gulaman" });
-  await page.fill('[name="price"]', price);
-  await page.fill('[name="delivery_fee"]', "0");
-  await page.fill('[name="down_payment"]', "0");
+export async function fillOrder(page: Page | Locator, name: string, price: string) {
+  await page.locator('[name="customer_name"]').fill(name);
+  await page.locator('[name="contact"]').fill("0917 123 4567");
+  await page.locator('[name="product_id"]').selectOption({ label: "Gulaman" });
+  await page.locator('[name="price"]').fill(price);
+  await page.locator('[name="delivery_fee"]').fill("0");
+  await page.locator('[name="down_payment"]').fill("0");
 }
 
 /** Address of an order's own page (on the list, a click opens the modal instead). */
 export async function orderPage(page: Page, name: string) {
   await page.goto(`/orders?q=${encodeURIComponent(name)}`);
-  return (await page.getByRole("link", { name }).first().getAttribute("href"))!.replace(/\/edit$/, "");
+  return (await page.getByRole("link", { name }).first().getAttribute("href"))!;
 }
 
 /** fullPage: false = only what is on the screen, for the modal. */

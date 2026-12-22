@@ -125,6 +125,7 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .pill.confirmed{background:#dbeafe;color:#1e3a8a}
 .pill.delivered{background:#dcfce7;color:#14532d}
 .pill.cancelled{background:#fee2e2;color:#7f1d1d}
+.pill.deleted{background:#e7e5e4;color:#44403c}
 @media (max-width:600px){
   .cal td{height:48px}
   .daycell{padding:4px}
@@ -152,14 +153,23 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
 .line-remove{padding:0;font-size:1.25rem;margin-bottom:8px}
 .line:only-child .line-remove{visibility:hidden}
 .lines>.btn{margin-top:8px}
-.sums{margin:16px 0 4px}
-.sums dd{font-variant-numeric:tabular-nums}
-.sold{margin:0;padding:0;list-style:none}
+input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
+#merged:empty{display:none}
+/* what the total is made of */
+.sums{grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;max-width:420px;margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
+.sums dt{color:var(--ink);font-size:1rem;overflow-wrap:anywhere}
+.sums dd{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sums .bal{padding-top:8px;border-top:1px solid var(--line);margin-top:4px;color:var(--accent2)}
+.sums dt.bal{margin-right:-16px}
 /* products page */
 .product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
 .product label{margin:8px 0}
 .product button{margin-bottom:8px}
 .product.off{background:var(--empty)}
+.gone{margin-top:24px;padding:16px}
+.gone ul{list-style:none;margin:0;padding:0}
+.gone li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.gone form{margin:0}
 .check{display:flex;align-items:center;gap:8px;min-height:44px}
 .check input{width:20px;min-height:44px;margin:0;accent-color:var(--accent)}
 @media (max-width:600px){
@@ -167,6 +177,9 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
   .line-product{grid-column:1/-1}
   .product{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .product label:first-of-type{grid-column:1/-1}
+  .product.item{grid-template-columns:minmax(0,1fr) auto}
+  .product.item label:first-of-type{grid-column:1}
+  .product.item button{grid-area:1/2}
 }
 @media (max-width:600px){
   /* the order cards scroll in their own box, so the filters stay in reach */
@@ -183,13 +196,13 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
 [data-order] a{color:inherit;font-weight:600;text-decoration:none}
 .js [data-order]{cursor:pointer}
 .js [data-order]:hover{background:var(--hover)}
-form.delete{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
 /* order modal */
 dialog{width:min(720px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:0;overflow-y:auto;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
 dialog:not([open]){display:none}
 dialog::backdrop{background:rgb(0 0 0/.5)}
 html:has(dialog[open]){overflow:hidden}
 .modal-close{position:sticky;top:8px;float:right;margin:8px 8px 0 0;width:44px;padding:0;font-size:1.25rem;z-index:1}
+.modal-body{outline:none}
 .modal-body>.card{border:0}
 dialog[aria-busy] .modal-body{opacity:.6}
 .modal-body>.flash{margin:16px 64px 0 16px}

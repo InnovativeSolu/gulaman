@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+import psycopg
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,6 +43,8 @@ def app(pg_url, monkeypatch):
     monkeypatch.setenv("GULAMAN_VIEWER_PW", "viewer-pass-1")
     for k in ("GULAMAN_PROXY", "VERCEL", "GULAMAN_TZ"):
         monkeypatch.delenv(k, raising=False)
+    with psycopg.connect(pg_url) as con:       # an earlier test may have taken the tables apart: build them again
+        con.execute("DROP TABLE IF EXISTS schema_done")
     import app as mod
     mod = importlib.reload(mod)            # runs init_db()
     with mod.connect() as con:

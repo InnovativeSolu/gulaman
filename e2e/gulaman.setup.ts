@@ -24,7 +24,7 @@ setup("log in and seed orders", async ({ browser }) => {
     { products: [["Gulaman", "3"]], status: "pending", fields: {
       customer_name: "Ben Santos", contact: "+63 918 765 4321", order_date: "2027-01-08", order_time: "14:00",
       delivery_fee: "0", down_payment: "0" } },
-    { products: Array(6).fill(["Leche flan", "3"]), status: "delivered", fields: {
+    { products: [["Leche flan", "18"]], status: "delivered", fields: {
       customer_name: "Carla Dizon-Villanueva de los Santos", contact: "0917 812 3456", address: "Very long address line ".repeat(12),
       order_date: "2027-01-22", delivery_fee: "250.50", down_payment: "11050.50", note: "Paid in full" } },
   ];
@@ -51,6 +51,7 @@ setup("log in and seed orders", async ({ browser }) => {
     if (o.status !== "pending") {                                     // new orders always start pending
       await admin.goto(`/orders?q=${encodeURIComponent(o.fields.customer_name)}`);
       await admin.getByRole("link", { name: o.fields.customer_name }).click();
+      await admin.locator("#order-modal").getByRole("link", { name: "Edit" }).click();
       await admin.selectOption('form.order [name="status"]', o.status);          // not the list's status filter
       await admin.click('form.order button[type="submit"]');
       await expect(admin.locator("body")).toContainText("Order updated.");

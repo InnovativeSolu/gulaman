@@ -1,9 +1,10 @@
 // The order modal on the orders list, and the list itself. Orders made here are deleted again
 // (other specs compare screenshots).
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { checkPage, fillOrder } from "./helpers";
 
 const NAME = "Modal check";
+const MASK = [".modal-body dd.muted"];              // when it was made
 const LIST = `/orders?q=${encodeURIComponent(NAME)}`;
 const modal = (page: Page) => page.locator("#order-modal");
 const row = (page: Page) => page.locator("[data-order]", { hasText: NAME });
@@ -19,7 +20,12 @@ async function create(page: Page, name = NAME) {
 /** Click the "Order" cell: part of the row, but not a link. */
 async function openByRow(page: Page) {
   await row(page).first().locator("td").nth(3).click();
-  await expect(modal(page).locator("form.order, dl").first()).toBeVisible();
+  await expect(modal(page).locator(".card")).toBeVisible();
+}
+async function openEdit(page: Page, at?: Locator) {
+  if (at) await at.locator("td").nth(3).click(); else await openByRow(page);
+  await modal(page).getByRole("link", { name: "Edit" }).click();
+  await expect(modal(page).locator("form.order")).toBeVisible();
 }
 /** The server answers POSTs late, as on a slow connection. Returns how many were sent. */
 async function slowSaves(page: Page) {
@@ -46,30 +52,39 @@ test.describe("admin", () => {
   test("looks right, and closes with the button, Cancel and Escape", async ({ page }, info) => {
     await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     const ana = page.locator("[data-order]", { hasText: "Ana Reyes" });
+    await ana.locator("td").nth(3).click();                                       // details first
+    await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("Ana Reyes");
+    await expect(modal(page).locator("input:not([type=hidden]), select, textarea")).toHaveCount(0);
+    await expect(modal(page).locator(".sums")).toHaveText(/2 × Leche flan at ₱600.00\s*₱1,200.00\s*1 × Gulaman at ₱300.00\s*₱300.00\s*Delivery fee\s*₱150.00\s*Down payment\s*− ₱500.00\s*Total\s*₱1,150.00/);
+    await checkPage(page, info, "admin-modal-details", { fullPage: false, mask: MASK });
+    await page.keyboard.press("Escape");
     for (const close of [() => modal(page).getByRole("button", { name: "Close" }).click(),
-                         () => modal(page).getByRole("link", { name: "Cancel" }).click(),
                          () => page.keyboard.press("Escape")]) {
-      await ana.locator("td").nth(3).click();
+      await openEdit(page, ana);
       await expect(modal(page).locator('[name="customer_name"]')).toHaveValue("Ana Reyes");
+      await modal(page).getByRole("link", { name: "Cancel" }).click();                       // back to the details
+      await expect(modal(page).getByRole("link", { name: "Edit" })).toBeVisible();
       await close();
       await expect(modal(page)).toBeHidden();
       await expect(page).toHaveURL(/\/orders\?from=2027-01-08&to=2027-01-08$/);
     }
-    await ana.locator("td").nth(3).click();
+    await openEdit(page, ana);
     await expect(modal(page).locator("#sum-total")).toHaveText("₱1,150.00");       // the form's own script runs
+    await expect(modal(page).locator(".sums")).toHaveText(/2 × Leche flan at ₱600.00\s*₱1,200.00\s*1 × Gulaman at ₱300.00\s*₱300.00\s*Delivery fee\s*₱150.00\s*Down payment\s*− ₱500.00\s*Total/);
     await checkPage(page, info, "admin-modal", { fullPage: false });
   });
 
   test("edit and save, staying on the list", async ({ page }) => {
     await create(page);
-    await openByRow(page);
-    await modal(page).locator('[name="price"]').fill("250");
+    await openEdit(page);
+    await expect(modal(page).locator('[name="price"]')).toHaveAttribute("readonly");
+    await modal(page).locator('[name="qty"]').fill("3");
     await modal(page).locator('[name="status"]').selectOption("confirmed");
     await save(page).click();
     await expect(page.locator("main > .flash")).toContainText("Order updated.");
     await expect(modal(page)).toBeHidden();
     await expect(page).toHaveURL(new RegExp("/orders\\?q="));
-    await expect(row(page)).toContainText("₱250.00");
+    await expect(row(page)).toContainText("₱300.00");
     await expect(row(page)).toContainText("confirmed");
   });
 
@@ -80,16 +95,15 @@ test.describe("admin", () => {
     page.on("dialog", d => { asked.push(d.message()); void (answer ? d.accept() : d.dismiss()); });
     const note = modal(page).locator('[name="note"]');
     const ways = { X: () => modal(page).getByRole("button", { name: "Close" }).click(),
-                   Cancel: () => modal(page).getByRole("link", { name: "Cancel" }).click(),
                    Escape: () => page.keyboard.press("Escape"),
                    Back: () => page.evaluate(() => history.back()) };
     for (const [name, close] of Object.entries(ways)) {
       asked.length = 0;
-      await openByRow(page);
+      await openEdit(page);
       await close();                                                            // nothing typed: no question
       await expect(modal(page), name).toBeHidden();
       expect(asked, name).toEqual([]);
-      await openByRow(page);
+      await openEdit(page);
       await note.fill("typed");
       answer = false;
       await close();
@@ -101,7 +115,17 @@ test.describe("admin", () => {
       await expect(modal(page), name).toBeHidden();
       await expect(page, name).toHaveURL(new RegExp("/orders\\?q="));
     }
-    await openByRow(page);                                                      // typed text shown again after a mistake
+    await openEdit(page);                                                      // Cancel asks too, then shows the details
+    await note.fill("typed");
+    asked.length = 0; answer = false;
+    await modal(page).getByRole("link", { name: "Cancel" }).click();
+    await expect(note).toHaveValue("typed");
+    answer = true;
+    await modal(page).getByRole("link", { name: "Cancel" }).click();
+    await expect(modal(page).getByRole("link", { name: "Edit" })).toBeVisible();
+    expect(asked).toHaveLength(2);
+    await ways.X();
+    await openEdit(page);                                                      // typed text shown again after a mistake
     await modal(page).locator('[name="down_payment"]').fill("5000");
     await save(page).click();
     await expect(modal(page).locator(".flash")).toBeVisible();
@@ -118,8 +142,7 @@ test.describe("admin", () => {
   test("reloading with an order open leaves no extra Back step", async ({ page }) => {
     await page.goto("/calendar");
     await page.goto("/orders?from=2027-01-08&to=2027-01-08");
-    await page.locator("[data-order] td").nth(3).click();
-    await expect(modal(page).locator("form.order")).toBeVisible();
+    await openEdit(page, page.locator("[data-order]").first());
     await page.reload();
     await expect(modal(page)).toBeHidden();
     await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
@@ -156,7 +179,7 @@ test.describe("admin", () => {
 
   test("a mistake is shown in the modal and keeps what was typed", async ({ page }) => {
     await create(page);
-    await openByRow(page);
+    await openEdit(page);
     await modal(page).locator('[name="note"]').fill("typed before the mistake");
     await modal(page).locator('[name="down_payment"]').fill("5000");
     await save(page).click();
@@ -171,27 +194,31 @@ test.describe("admin", () => {
 
   test("no connection: says so, keeps what was typed, and can be tried again", async ({ page, context }) => {
     await create(page);
-    await openByRow(page);
-    await modal(page).locator('[name="price"]').fill("260");
+    await openEdit(page);
+    await modal(page).locator('[name="qty"]').fill("4");
     await context.setOffline(true);
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("Not saved: no connection.");
-    await expect(modal(page).locator('[name="price"]')).toHaveValue("260");
+    await expect(modal(page).locator('[name="qty"]')).toHaveValue("4");
     await context.setOffline(false);
     await save(page).click();
-    await expect(row(page)).toContainText("₱260.00");
+    await expect(row(page)).toContainText("₱400.00");
   });
 
   test("an order deleted meanwhile: says so and keeps what was typed", async ({ page }) => {
     await create(page);
     const href = await row(page).getByRole("link").getAttribute("href");
-    await openByRow(page);
-    await modal(page).locator('[name="price"]').fill("270");
-    await page.request.post(href!.replace("/edit", "/delete"));
+    await openEdit(page);
+    await modal(page).locator('[name="qty"]').fill("7");
+    await page.request.post(href + "/delete");
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("this order no longer exists");
-    await expect(modal(page).locator('[name="price"]')).toHaveValue("270");
+    await expect(modal(page).locator('[name="qty"]')).toHaveValue("7");
     page.once("dialog", d => d.accept());                                      // yes, close without saving
+    await modal(page).getByRole("button", { name: "Close" }).click();
+    await row(page).locator("td").nth(3).click();                               // the list is still the old one
+    await expect(modal(page)).toContainText("This order is deleted.");
+    await page.route("**/orders/*", route => route.fulfill({ status: 404, body: "<main>gone</main>", contentType: "text/html" }));
     await modal(page).getByRole("button", { name: "Close" }).click();
     await row(page).locator("td").nth(3).click();
     await expect(modal(page)).toContainText("could not be opened");
@@ -205,24 +232,110 @@ test.describe("admin", () => {
     await page.keyboard.press("Escape");
     await page.locator("[data-order]", { hasText: "Ben Santos" }).locator("td").nth(3).click();
     await page.waitForTimeout(1500);
-    await expect(modal(page).locator('[name="customer_name"]')).toHaveValue("Ben Santos");
+    await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("Ben Santos");
   });
 
-  test("delete from the modal asks first", async ({ page }) => {
+  test("delete from the modal asks first, and an admin can restore it", async ({ page }, info) => {
     await create(page);
     await openByRow(page);
     page.once("dialog", d => d.dismiss());
-    await modal(page).getByRole("button", { name: "Delete order" }).click();
+    await modal(page).getByRole("button", { name: "Delete" }).click();
     await expect(modal(page)).toBeVisible();
     page.once("dialog", d => d.accept());
-    await modal(page).getByRole("button", { name: "Delete order" }).click();
+    await modal(page).getByRole("button", { name: "Delete" }).click();
     await expect(page.locator("main > .flash")).toContainText("Order deleted.");
     await expect(row(page)).toHaveCount(0);
+    await page.locator(".filterbox > summary").click();
+    await page.getByLabel("Status").selectOption("deleted");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(row(page).first()).toContainText("deleted");
+    await openByRow(page);
+    await checkPage(page, info, "admin-modal-deleted", { fullPage: false, mask: MASK });
+    await modal(page).getByRole("button", { name: "Restore order" }).click();
+    await expect(page.locator("main > .flash")).toContainText("Order restored.");
+    await page.goto(LIST);
+    await expect(row(page)).toHaveCount(1);
+  });
+
+  test("new order from the calendar, in the same modal", async ({ page }, info) => {
+    await page.goto("/calendar?day=2027-02-13");
+    const add = page.getByRole("link", { name: "+ New order" }), asked: string[] = [];
+    await add.click();
+    await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("New order");
+    await expect(modal(page).locator('[name="order_date"]')).toHaveValue("2027-02-13");           // the day tapped
+    await checkPage(page, info, "admin-modal-new", { fullPage: false });
+    await modal(page).getByRole("link", { name: "Cancel" }).click();                             // nothing typed: closes
+    await expect(modal(page)).toBeHidden();
+    await add.click();
+    await fillOrder(modal(page), NAME, "100");
+    page.once("dialog", d => { asked.push(d.message()); void d.dismiss(); });
+    await page.keyboard.press("Escape");
+    await expect.poll(() => asked).toHaveLength(1);
+    await modal(page).locator('[name="down_payment"]').fill("5000");
+    await modal(page).getByRole("button", { name: "Add order" }).click();                          // a mistake stays in the modal
+    await expect(modal(page).locator(".flash")).toContainText("Down payment is more than");
+    await modal(page).locator('[name="down_payment"]').fill("0");
+    await modal(page).locator('[name="order_date"]').fill("2027-02-14");
+    await modal(page).getByRole("button", { name: "Add order" }).click();
+    await expect(page.locator("main > .flash")).toContainText("Order added.");
+    await expect(page).toHaveURL(/calendar\?day=2027-02-14/);                                    // the day it is on
+    await expect(page.locator(".dayorders [data-order]")).toContainText(NAME);
+    await expect(modal(page)).toBeHidden();
+    await page.goto(LIST);
+    await expect(row(page)).toHaveCount(1);
+  });
+
+  test("the same product again adds to its quantity", async ({ page }) => {
+    await page.goto("/orders/new");
+    const lines = page.locator(".line"), product = (i: number) => lines.nth(i).locator("select"), qty = (i: number) => lines.nth(i).locator('[name="qty"]');
+    const more = page.getByRole("button", { name: /add another product/i });
+    await product(0).selectOption({ label: "Gulaman" });
+    await more.click();
+    await qty(1).fill("2");
+    await product(1).selectOption({ label: "Gulaman" });
+    await expect(lines).toHaveCount(1);
+    await expect(qty(0)).toHaveValue("3");
+    await expect(page.locator("#merged")).toHaveText("Gulaman was already in the order. Its quantity is now 3.");
+    await expect(page.locator("#sum-total")).toHaveText("₱900.00");
+    await more.click();                                                          // keyboard: passing Gulaman is not choosing it
+    await product(1).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(product(1)).toHaveValue("1");
+    await page.waitForTimeout(100);
+    await expect(lines).toHaveCount(2);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Tab");
+    await expect(lines).toHaveCount(2);
+    await expect(product(1)).toHaveValue("2");
+    await product(1).focus();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Tab");
+    await expect(lines).toHaveCount(1);
+    await expect(qty(0)).toHaveValue("4");
+    await expect(qty(0)).toBeFocused();
+  });
+
+  test("delete and restore a product", async ({ page }) => {
+    const name = "Sago (summer only)", box = page.getByRole("group", { name });
+    await page.goto("/products");
+    await box.getByLabel("Price").fill("80");
+    await box.getByLabel("Price").press("Enter");                                  // Enter saves; it must never delete
+    await expect(page.locator("main > .flash")).toContainText("Products saved.");
+    const asked: string[] = [];
+    page.on("dialog", d => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
+    await box.getByRole("button", { name: `Delete ${name}` }).click();
+    await expect(box).toBeVisible();
+    await box.getByRole("button", { name: `Delete ${name}` }).click();
+    await expect(page.locator("main > .flash")).toContainText(`${name} deleted.`);
+    await expect(box).toHaveCount(0);
+    await page.getByRole("button", { name: `Restore ${name}` }).click();
+    await expect(box.getByLabel("Price")).toHaveValue("80.00");
+    expect(asked).toEqual(Array(2).fill(expect.stringContaining(`Delete ${name}?`)));
   });
 
   test("double-clicking Save in the modal saves once", async ({ page }) => {
     await create(page);
-    await openByRow(page);
+    await openEdit(page);
     const sent = await slowSaves(page);
     await save(page).scrollIntoViewIfNeeded();
     const b = (await save(page).boundingBox())!;
@@ -238,6 +351,8 @@ test.describe("admin", () => {
     await create(page);
     await row(page).getByRole("link").focus();
     await page.keyboard.press("Enter");
+    await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText(NAME);
+    await modal(page).getByRole("link", { name: "Edit" }).press("Enter");
     await expect(modal(page).locator('[name="customer_name"]')).toHaveValue(NAME);
     for (let i = 0; i < 40; i++) {                             // Tab never reaches the page behind
       await page.keyboard.press("Tab");
@@ -250,10 +365,10 @@ test.describe("admin", () => {
     await create(page);
     const url = "/orders?from=2027-01-08&to=2027-02-12";                          // Ana's order and this one
     const ben = page.locator("[data-order]", { hasText: "Ben Santos" });
-    for (const [price, offline] of [["777", true], ["888", false]] as const) {
+    for (const [qty, offline] of [["7", true], ["8", false]] as const) {
       await page.goto(url);
-      await openByRow(page);
-      await modal(page).locator('[name="price"]').fill(price);
+      await openEdit(page);
+      await modal(page).locator('[name="qty"]').fill(qty);
       await page.route("**/orders/*/edit", async route => {
         if (route.request().method() !== "POST") return route.continue();
         await new Promise(r => setTimeout(r, 1000));
@@ -263,19 +378,19 @@ test.describe("admin", () => {
       await expect(modal(page).getByRole("button", { name: "Saving…" })).toBeVisible();
       await page.keyboard.press("Escape");
       await ben.locator("td").nth(3).click();
-      await expect(modal(page).locator('[name="customer_name"]')).toHaveValue("Ben Santos");
+      await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("Ben Santos");
       if (offline) await expect(modal(page).locator(".flash")).toContainText(`Not saved: your changes to the order of ${NAME}.`);
       else await page.waitForTimeout(1500);
       await modal(page).getByRole("button", { name: "Close" }).click();
       if (offline) await expect(page.locator("main > .flash")).toContainText("Not saved");
-      else await expect(row(page)).toContainText("₱888.00");                       // the list catches up
+      else await expect(row(page)).toContainText("₱800.00");                       // the list catches up
       await page.unroute("**/orders/*/edit");
     }
   });
 
   test("closed while saving: a refused save opens the modal again", async ({ page }) => {
     await create(page);
-    await openByRow(page);
+    await openEdit(page);
     await modal(page).locator('[name="down_payment"]').fill("5000");
     await slowSaves(page);
     await save(page).click();
@@ -289,13 +404,13 @@ test.describe("admin", () => {
   test("two people edit the same order: the second is told", async ({ page }) => {
     await create(page);
     const href = (await row(page).getByRole("link").getAttribute("href"))!;
-    await openByRow(page);
+    await openEdit(page);
     await modal(page).locator('[name="note"]').fill("my note");
-    await page.request.post(href, { form: { customer_name: NAME, contact: "09171234567", address: "New street", status: "pending",
+    await page.request.post(href + "/edit", { form: { customer_name: NAME, contact: "09171234567", address: "New street", status: "pending",
       order_date: "2027-02-12", product_id: 1, qty: 1, price: 100, delivery_fee: 0, down_payment: 0 } });
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("someone else changed this order");
-    await expect(modal(page).locator(".flash")).toContainText("Address: New street");
+    await expect(modal(page).locator(".flash")).toContainText("Delivery address: New street");
     await expect(modal(page).locator('[name="note"]')).toHaveValue("my note");
     await modal(page).locator('[name="address"]').fill("New street");
     await save(page).click();
@@ -304,8 +419,8 @@ test.describe("admin", () => {
 
   test("the mouse wheel never changes a number", async ({ page }) => {
     await create(page);
-    await openByRow(page);
-    for (const [name, value] of [["qty", "10"], ["price", "50"], ["delivery_fee", "20"]]) {
+    await openEdit(page);
+    for (const [name, value] of [["qty", "10"], ["delivery_fee", "20"], ["down_payment", "50"]]) {
       const box = modal(page).locator(`form.order [name="${name}"]`).first();
       await box.fill(value);
       await box.click();
@@ -317,20 +432,20 @@ test.describe("admin", () => {
   test("saving after the session ended says so and keeps what was typed", async ({ page, context, browser }) => {
     await create(page);
     const href = (await row(page).getByRole("link").getAttribute("href"))!;
-    await openByRow(page);
-    await modal(page).locator('[name="price"]').fill("999");
+    await openEdit(page);
+    await modal(page).locator('[name="qty"]').fill("9");
     const cookies = await context.cookies();
     await context.clearCookies();
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("your login has ended");
     await expect(modal(page).getByRole("link", { name: "Log in again" })).toHaveAttribute("target", "_blank");
-    await expect(modal(page).locator('[name="price"]')).toHaveValue("999");
+    await expect(modal(page).locator('[name="qty"]')).toHaveValue("9");
     const other = await browser.newContext({ storageState: ".auth-admin.json" });
-    expect(await (await other.request.get(href)).text()).not.toContain("999.00");
+    expect(await (await other.request.get(href)).text()).not.toContain("900.00");
     await other.close();
     await context.addCookies(cookies);                          // logged in again: the same save works
     await save(page).click();
-    await expect(row(page)).toContainText("₱999.00");
+    await expect(row(page)).toContainText("₱900.00");
   });
 
   test("hostile text in the modal never runs", async ({ page }) => {
@@ -338,7 +453,7 @@ test.describe("admin", () => {
     page.on("dialog", d => { ran = true; void d.dismiss(); });
     const text = `${NAME} "><img src=x onerror=alert(1)><script>alert(1)</script>`;
     await create(page, text);
-    await openByRow(page);
+    await openEdit(page);
     await expect(modal(page).locator('[name="customer_name"]')).toHaveValue(text);
     await modal(page).locator('[name="down_payment"]').fill("5000");           // shown again after a mistake
     await save(page).click();
@@ -355,6 +470,7 @@ test.describe("admin", () => {
     const before = await top();
     expect(before).toBeGreaterThan(100);
     await page.locator("[data-order] td").last().click();
+    await modal(page).getByRole("link", { name: "Edit" }).click();
     await save(page).click();
     await expect(page.locator("main > .flash")).toContainText("Order updated.");
     expect(await top()).toBe(before);
@@ -364,7 +480,7 @@ test.describe("admin", () => {
     await page.addInitScript(() => { delete (HTMLDialogElement.prototype as any).showModal; });
     await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     await page.getByRole("link", { name: "Ana Reyes" }).click();
-    await expect(page).toHaveURL(/\/orders\/1\/edit$/);
+    await expect(page).toHaveURL(/\/orders\/1$/);
   });
 
   test("one Save changes several products", async ({ page }) => {
@@ -398,7 +514,7 @@ test.describe("viewer", () => {
     await expect(modal(page).locator("input, select, textarea")).toHaveCount(0);
     await expect(modal(page).getByRole("button")).toHaveText(["×", "Mark as delivered"]);
     await expect(modal(page).getByRole("link")).toHaveCount(0);
-    await checkPage(page, info, "viewer-modal", { mask: ["dd.muted"], fullPage: false });
+    await checkPage(page, info, "viewer-modal", { mask: MASK, fullPage: false });
   });
 
   test("marks an order confirmed, then delivered, asking first", async ({ page, browser }) => {

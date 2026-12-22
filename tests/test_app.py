@@ -41,7 +41,7 @@ def test_admin_crud(app, admin):
     admin.post(f"/orders/{o['id']}/edit", data={**ORDER, "status": "confirmed"})
     assert rows(app)[0]["status"] == "confirmed"
     admin.post(f"/orders/{o['id']}/delete")
-    assert rows(app) == []
+    assert _names(admin.get("/orders")) == []
 
 
 def test_required_fields(app, admin):
@@ -161,7 +161,7 @@ def test_second_editor_is_told_the_order_changed(app, admin):
 
 def test_edit_sent_twice_is_not_a_conflict(app, admin, viewer):
     admin.post("/orders/new", data=ORDER)
-    data = {**ORDER, "price": "250.5", "note": "a\r\nb", "seen": _hidden(admin.get("/orders/1/edit"), "seen")}
+    data = {**ORDER, "qty": "5", "note": "a\r\nb", "seen": _hidden(admin.get("/orders/1/edit"), "seen")}
     for _ in range(2):          # the first answer got lost, so the person tries again
         assert admin.post("/orders/1/edit", data=data).status_code == 302
     seen = _hidden(admin.get("/orders/1/edit"), "seen")
@@ -204,13 +204,15 @@ def test_new_order_sent_twice_at_once_is_added_once(app, admin):
 
 
 def test_saving_while_the_app_starts_elsewhere(app, admin):
-    """A cold start runs SCHEMA; it must never block an edit for good (it did: a deadlock)."""
+    """A cold start runs SCHEMA (once per version); it must never block an edit for good (it did: a deadlock)."""
     import threading
     admin.post("/orders/new", data=ORDER)
     errors, stop = [], threading.Event()
     def starts():
         try:
             while not stop.is_set():
+                with app.connect() as con:
+                    con.execute("DELETE FROM schema_done")
                 app.init_db()
         except app.psycopg.Error as e:
             errors.append(repr(e))
@@ -225,8 +227,8 @@ def test_saving_while_the_app_starts_elsewhere(app, admin):
 
 def test_forms_sent_by_script_learn_where_to_go(app, admin):
     r = admin.post("/orders/new", data=ORDER, headers={"X-Form": "1"})
-    assert (r.status_code, r.headers["X-Location"], r.data) == (204, "/orders", b"") and "Location" not in r.headers
-    assert b"Order added." in admin.get("/orders").data                          # the message is still to come
+    assert (r.status_code, r.headers["X-Location"], r.data) == (204, "/calendar?day=" + ORDER["order_date"], b"") and "Location" not in r.headers
+    assert b"Order added." in admin.get("/calendar").data                        # the message is still to come
     r = app.app.test_client().post("/orders/new", data=ORDER, headers={"X-Form": "1"})
     assert (r.status_code, r.headers["X-Location"]) == (204, "/login") and len(rows(app)) == 1
 
@@ -244,24 +246,133 @@ def add_product(admin, name, price):
     assert admin.post("/products", data={"name": name, "price": price}).status_code == 302
 
 
-THREE = {**ORDER, "product_id": ["1", "2", "1"], "qty": ["2", "3", "1"], "price": ["300", "99.99", "0"]}
+THREE = {**ORDER, "product_id": ["1", "2", "1"], "qty": ["2", "3", "1"], "price": ["300", "99.99", "300.00"]}
 
 
 def test_order_with_several_products(app, admin, viewer):
     add_product(admin, "Leche flan", "120")
     _add(admin, **THREE)
     (o,) = rows(app)
-    assert o["items"] == "2 × Gulaman, 3 × Leche flan, 1 × Gulaman"
-    assert str(o["total"]) == "899.97"                       # full price; fee and down payment kept apart
+    assert o["items"] == "3 × Gulaman, 3 × Leche flan"            # the same product twice becomes one row
+    assert str(o["total"]) == "1199.97"                      # full price; fee and down payment kept apart
     assert [(r["product_id"], r["qty"], str(r["unit_price"])) for r in rows(app, "order_items")] == [
-        (1, 2, "300.00"), (2, 3, "99.99"), (1, 1, "0.00")]
+        (1, 3, "300.00"), (2, 3, "99.99")]
     html = viewer.get("/orders/1").get_data(as_text=True)
-    assert "3 × Leche flan" in html and "₱749.97" in html     # 899.97 + 50 - 200
-    # editing replaces the lines, deleting the order removes them
+    assert "3 × Leche flan" in html and "₱1,049.97" in html     # 1,199.97 + 50 - 200
+    assert "₱900.00</dd>" in html and "₱299.97</dd>" in html                      # each product's own amount
+    # editing replaces the lines, deleting the order keeps them for a restore
     admin.post("/orders/1/edit", data=ORDER)
     assert [r["qty"] for r in rows(app, "order_items")] == [2] and rows(app)[0]["total"] == 600
     admin.post("/orders/1/delete")
-    assert rows(app, "order_items") == []
+    assert len(rows(app, "order_items")) == 1
+
+
+def test_same_product_twice_with_different_prices_is_refused(app, admin):
+    r = admin.post("/orders/new", data={**ORDER, "product_id": ["1", "1"], "qty": ["1", "1"], "price": ["300", "0"]})
+    assert r.status_code == 400 and b"Gulaman is there twice with different prices" in r.data and rows(app) == []
+    r = admin.post("/orders/new", data={**ORDER, "product_id": ["1", "1"], "qty": ["6000", "6000"], "price": ["1", "1"]})
+    assert r.status_code == 400 and b"Quantity of Gulaman" in r.data
+
+
+def test_prices_are_fixed_once_the_order_is_made(app, admin):
+    add_product(admin, "Leche flan", "120")
+    _add(admin, price="250")                                                      # a special price, then the list price goes up
+    admin.post("/products/save", data={"id": ["1", "2"], "name": ["Gulaman", "Leche flan"], "price": ["400", "150"], "active": ["1", "2"]})
+    html = admin.get("/orders/1/edit").get_data(as_text=True)
+    assert html.count("readonly") == 2 and 'value="1" data-price="250.00"' in html and 'data-price="150.00"' in html
+    both = {**ORDER, "product_id": ["1", "2"], "qty": ["2", "1"]}
+    for prices in (["1", "150"], ["250", "1"], ["400", "150"], ["abc", "150"]):
+        r = admin.post("/orders/1/edit", data={**both, "price": prices})
+        assert r.status_code == 400 and b"can&#39;t be changed here" in r.data and rows(app)[0]["total"] == 500, prices
+        assert b'name="price" value="250.00"' in r.data and b'name="price" value="150.00"' in r.data      # put right
+    assert admin.post("/orders/1/edit", data={**both, "price": ["250", "150.00"]}).status_code == 302
+    assert rows(app)[0]["total"] == 650
+    admin.post("/orders/1/edit", data={**both, "price": ["", ""]})                 # not sent: the same prices
+    assert rows(app)[0]["total"] == 650
+
+
+def test_editing_an_older_order_with_one_product_at_two_prices(app, admin):
+    _add(admin, qty="1")
+    with app.connect() as con:
+        con.execute("INSERT INTO order_items (order_id, product_id, product_name, unit_price, qty) VALUES (1, 1, 'Gulaman', 0, 1)")
+    r = admin.post("/orders/1/edit", data={**ORDER, "product_id": ["1"] * 3, "qty": ["1", "1", "2"], "price": ["300", "0", "300"]})
+    assert r.status_code == 302 and rows(app)[0]["total"] == 900
+    assert [(ln["qty"], ln["unit_price"]) for ln in rows(app, "order_items")] == [(3, 300), (1, 0)]
+
+
+# ---------- deleted orders and products ----------
+
+def test_deleted_order_is_nowhere_until_restored(app, admin, viewer):
+    _add(admin, order_date="2026-12-10", customer_name="Zed")
+    _add(admin, order_date="2026-12-10", customer_name="Ben", qty="1")
+    before = rows(app)[0]
+    admin.post("/orders/1/delete")
+    assert rows(app)[0]["deleted_at"][:10] == app.local_today().isoformat()
+    places = ["/calendar?day=2026-12-10", "/calendar?year=2026&month=12", "/orders", "/orders?from=2026-12-10&to=2026-12-10",
+              "/orders?q=zed", "/orders?product=1", "/orders?status=pending", "/analytics?year=2026&month=12"]
+    for c in (admin, viewer):
+        for url in places:
+            assert b"Zed" not in c.get(url).data, url
+    assert b'orders">1</span>' in admin.get("/calendar?year=2026&month=12").data
+    assert b"<dt>Gulaman</dt><dd>1</dd>" in admin.get("/orders?product=1").data
+    t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
+    assert t["Most ordered products"] == [["Gulaman", "1"]] and t["Sales by day, December"] == [["12/10/2026", "1", "₱300.00"]]
+    # only an admin can open it, and nobody can change it
+    assert viewer.get("/orders/1").status_code == 404 and viewer.post("/orders/1/status", data={"to": "confirmed"}).status_code == 404
+    html = admin.get("/orders/1").get_data(as_text=True)
+    assert "This order is deleted" in html and "Restore order" in html and "/edit" not in html
+    assert admin.get("/orders/1/edit").status_code == 404 and admin.post("/orders/1/edit", data=ORDER).status_code == 404
+    assert admin.post("/orders/1/delete").status_code == 404
+    # the list of deleted orders, for admins
+    assert _names(admin.get("/orders?status=deleted")) == ["Zed"] and b'value="deleted" selected' in admin.get("/orders?status=deleted").data
+    r = viewer.get("/orders?status=deleted")
+    assert _names(r) == ["Ben"] and b'value="deleted"' not in r.data
+    for _ in range(2):                                                              # twice does no harm
+        assert admin.post("/orders/1/restore").location.endswith("/orders/1")
+    assert rows(app)[0] == before and _names(admin.get("/orders?q=zed")) == ["Zed"]
+    assert admin.post("/orders/99/restore").status_code == 404
+
+
+def test_new_order_form_sent_again_after_its_order_was_deleted(app, admin):
+    form = {**ORDER, "form_id": "b" * 32}
+    admin.post("/orders/new", data=form); admin.post("/orders/1/delete")
+    r = admin.post("/orders/new", data=form)
+    assert r.status_code == 409 and b"deleted since" in r.data
+    assert admin.post("/orders/new", data={**form, "form_id": _hidden(r, "form_id")}).status_code == 302
+    assert len(rows(app)) == 2
+
+
+def test_deleted_product_leaves_the_order_form_but_not_the_past(app, admin):
+    add_product(admin, "Leche flan", "120")
+    _add(admin, order_date="2026-12-10")
+    r = admin.post("/products/1/delete")
+    assert r.status_code == 302
+    assert "Gulaman</option>" not in admin.get("/orders/new").get_data(as_text=True)
+    assert admin.post("/orders/new", data=ORDER).status_code == 400
+    assert b'data-name="Gulaman"' not in admin.get("/orders").data                   # nor in the filter
+    page = admin.get("/products").get_data(as_text=True)
+    assert 'name="name" maxlength="60" value="Gulaman"' not in page and 'aria-label="Restore Gulaman"' in page
+    # the past stays: the order, editing it, and the sales
+    assert "2 × Gulaman" in admin.get("/orders/1").get_data(as_text=True)
+    assert "Gulaman (deleted)</option>" in admin.get("/orders/1/edit").get_data(as_text=True)
+    assert admin.post("/orders/1/edit", data={**ORDER, "order_date": "2026-12-10", "qty": "3"}).status_code == 302
+    assert _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))["Most ordered products"] == [["Gulaman", "3"]]
+    # its name is still taken, and says where to find it
+    r = admin.post("/products", data={"name": "gulaman", "price": "5"})
+    assert r.status_code == 400 and b"Restore it below instead" in r.data
+    assert admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "5", "active": "1"}).status_code == 404
+    admin.post("/products/1/restore")
+    assert "Gulaman</option>" in admin.get("/orders/new").get_data(as_text=True) and rows(app, "products")[0]["price"] == 300
+    for what in ("delete", "restore"):
+        assert admin.post(f"/products/99/{what}").status_code == 404
+
+
+def test_deleted_products_have_pages(app, admin):
+    with app.connect() as con:
+        con.execute("INSERT INTO products (name, price, deleted_at) SELECT 'Gone ' || n, 5, '2026-12-22T10:00' FROM generate_series(1, 21) n")
+    first, second = (admin.get(f"/products?deleted={n}").get_data(as_text=True) for n in (1, 2))
+    assert first.count("Restore Gone") == 20 and second.count("Restore Gone") == 1 and "Page 2 of 2" in second
+    assert 'aria-label="Delete Gulaman"' in second
 
 
 def test_bad_line_keeps_everything_typed_and_saves_nothing(app, admin):
@@ -373,8 +484,8 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
     """The live database has the old orders table; starting the new app must add to it, not fail or lose rows."""
     import importlib
     with app.connect() as con:
-        con.execute("DROP TABLE order_items, products")
-        con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN IF EXISTS form_id")
+        con.execute("DROP TABLE order_items, products, schema_done")
+        con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN form_id, DROP COLUMN deleted_at")
         con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('Old', '2026-12-22', 'x', 5)")
     mod = importlib.reload(app)
     mod.init_db()                                             # and again: every cold start runs it
@@ -724,7 +835,7 @@ def test_analytics_adds_up(app, admin):
     _add(admin, **dec, order_date="2026-11-30", qty="50", price="1")
     _add(admin, **dec, order_date="2027-12-05", qty="1", price="7")        # another year
     _add(admin, **dec, order_date="2026-12-05", qty="99", price="1")       # cancelled below
-    admin.post("/orders/6/edit", data={**ORDER, **dec, "order_date": "2026-12-05", "qty": "99", "status": "cancelled"})
+    admin.post("/orders/6/edit", data={**ORDER, **dec, "order_date": "2026-12-05", "qty": "99", "price": "1", "status": "cancelled"})
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
     t = _stats(html)
     assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
@@ -857,7 +968,8 @@ def test_calendar_card_shows_the_day_tapped(app, admin, viewer):
     assert "11:00 AM" in text and "See all 7 orders" in text and "2 × Gulaman" in text
     html = r.get_data(as_text=True)
     assert "December 2026</h1>" in html and html.count('aria-current="date"') == 1
-    assert 'href="/orders/new?date=2026-12-10"' in html and 'href="/orders/1/edit"' not in html and "/orders/7/edit" in html
+    assert 'href="/orders/new?date=2026-12-10"' in html and 'href="/orders/1"' not in html
+    assert 'href="/orders/7"' in html and "/edit" not in html                                 # details first, for admins too
     title, names, text = _card(viewer.get("/calendar?day=2026-12-11"))
     assert names == ["Early", "No time"] and "See all" not in text and "New order" not in text
     assert b'href="/orders/9"' in viewer.get("/calendar?day=2026-12-11").data                  # to read, not to edit

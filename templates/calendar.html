@@ -37,7 +37,7 @@
     {% for o in orders %}
     <li data-order>
       <span class="when">{% if not day %}{{ o['order_date']|mdy }}<br>{% endif %}{{ o['order_time']|ampm or 'No time' }}</span>
-      <span class="what"><a href="{{ url_for('order_edit' if session.get('role') == 'admin' else 'order_detail', oid=o['id']) }}">{{ o['customer_name'] }}</a><br>{{ o['items'][:60] }}{{ '…' if o['items']|length > 60 }}</span>
+      <span class="what"><a href="{{ url_for('order_detail', oid=o['id']) }}">{{ o['customer_name'] }}</a><br>{{ o['items'][:60] }}{{ '…' if o['items']|length > 60 }}</span>
       <span class="pill {{ o['status'] }}">{{ o['status'] }}</span>
     </li>
     {% endfor %}
@@ -50,7 +50,7 @@
     <a href="{{ url_for('calendar_view', year=year, month=month) }}">Upcoming orders</a>
     {% else %}{% if count > orders|length %}<a href="{{ url_for('orders', **{'from': today}) }}">See all orders from today</a>{% endif %}
     <span class="muted">Tap a day to see its orders.</span>{% endif %}
-    {% if session.get('role') == 'admin' %}<a class="btn" href="{{ url_for('order_new', date=day or None) }}">+ New order</a>{% endif %}
+    {% if session.get('role') == 'admin' %}<a class="btn" data-open href="{{ url_for('order_new', date=day or None) }}">+ New order</a>{% endif %}
   </div>
 </section>
 {% include "_order_modal.html" %}

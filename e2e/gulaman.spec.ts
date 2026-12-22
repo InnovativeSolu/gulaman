@@ -162,6 +162,7 @@ test.describe("admin", () => {
       await expect(page.locator("[data-order]")).toHaveCount(1);
       await expect(page.locator(".shown")).toHaveText("Showing: Gulaman");                            // the filters are still there
       await page.locator("[data-order] td").nth(3).click();                              // saving comes back to page 2
+      await page.locator("#order-modal").getByRole("link", { name: "Edit" }).click();
       await page.locator("#order-modal").getByRole("button", { name: "Save changes" }).click();
       await expect(page.locator("main > .flash")).toContainText("Order updated.");
       await expect(page.locator(".pager")).toContainText("Page 2 of 2");
@@ -209,12 +210,13 @@ test.describe("admin", () => {
     await expect(card.getByRole("heading")).toBeInViewport();                           // no scrolling needed to see it
     await expect(card.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
     await card.locator(".when").first().click();                                         // anywhere on the order
-    await expect(modal.locator('[name="customer_name"]')).toHaveValue("Ana Reyes");
+    await expect(modal.getByRole("heading", { level: 1 })).toHaveText("Ana Reyes");
+    await modal.getByRole("link", { name: "Edit" }).click();
     await modal.getByRole("button", { name: "Save changes" }).click();
     await expect(page.locator("main > .flash")).toContainText("Order updated.");
     await expect(card.getByRole("heading")).toHaveText("Orders on 01/08/2027");          // still the same day
     await card.getByRole("link", { name: "+ New order" }).click();
-    await expect(page.locator('[name="order_date"]')).toHaveValue("2027-01-08");
+    await expect(modal.locator('[name="order_date"]')).toHaveValue("2027-01-08");
   });
 
   test("analytics: months, and a day opens its orders", async ({ page }) => {
@@ -306,7 +308,7 @@ test.describe("admin", () => {
   });
 
   test("product rows: price fills in, total follows, saved the same", async ({ page }) => {
-    const total = page.locator("#sum-total"), price = page.locator("#sum-price");
+    const total = page.locator("#sum-total"), sums = page.locator(".sums dd");
     const name = `Rows ${test.info().project.name}`;
     await page.goto("/orders/new?date=2027-01-15");
     await expect(page.locator('[name="product_id"] option')).toHaveText(["Choose a product", "Gulaman", "Leche flan"]);   // not the hidden one
@@ -320,7 +322,7 @@ test.describe("admin", () => {
     await page.locator('[name="qty"]').nth(1).fill("3");
     await page.fill('[name="delivery_fee"]', "50");
     await page.fill('[name="down_payment"]', "200");
-    await expect(price).toHaveText("₱1,200.30");
+    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
     await expect(total).toHaveText("₱1,050.30");
     await page.getByRole("button", { name: /add another product/i }).click();
     await page.getByRole("button", { name: /remove this product/i }).last().click();
@@ -328,7 +330,7 @@ test.describe("admin", () => {
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("main > .flash")).toContainText("Order added.");
     await page.goto(await orderPage(page, name));
-    await expect(page.locator("dl")).toContainText("₱1,200.30");
+    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
     await expect(page.locator("dd.bal")).toHaveText("₱1,050.30");              // the server's own sum
     page.once("dialog", d => d.accept());
     await page.getByRole("button", { name: /delete/i }).click();
@@ -340,15 +342,17 @@ test.describe("admin", () => {
     await page.goto("/orders/new?date=2027-01-15");
     await fillOrder(page, name, "100");
     await page.click('form.order button[type="submit"]');
-    await expect(page).toHaveURL(/\/orders$/);                // back on the list after saving
+    await expect(page).toHaveURL(/\/calendar\?day=2027-01-15$/);                // the day it is on
     await page.goto(await orderPage(page, name));
     await page.getByRole("link", { name: /edit/i }).click();
-    await page.fill('[name="price"]', "250");
+    await page.fill('[name="qty"]', "2");
     await page.click('form.order button[type="submit"]');
-    await expect(page.locator("body")).toContainText("250.00");
+    await expect(page.locator("body")).toContainText("₱200.00");
     page.once("dialog", d => d.accept());                      // the delete confirmation
     await page.getByRole("button", { name: /delete/i }).click();
-    await expect(page.locator("body")).not.toContainText(name);
+    await expect(page.locator("main > .flash")).toContainText("Order deleted.");
+    await page.goto(`/orders?q=${encodeURIComponent(name)}`);
+    await expect(page.locator("[data-order]")).toHaveCount(0);
   });
 });
 
