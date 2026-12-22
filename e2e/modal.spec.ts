@@ -161,6 +161,7 @@ test.describe("admin", () => {
     await modal(page).locator('[name="down_payment"]').fill("5000");
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("Down payment is more than price + delivery fee.");
+    await expect(modal(page)).not.toHaveAttribute("aria-busy");                    // not greyed out as if still saving
     await expect(modal(page).locator('[name="note"]')).toHaveValue("typed before the mistake");
     await expect(modal(page).locator('[name="down_payment"]')).toHaveValue("5000");
     await modal(page).locator('[name="down_payment"]').fill("50");                // and it can be put right
@@ -270,6 +271,19 @@ test.describe("admin", () => {
       else await expect(row(page)).toContainText("₱888.00");                       // the list catches up
       await page.unroute("**/orders/*/edit");
     }
+  });
+
+  test("closed while saving: a refused save opens the modal again", async ({ page }) => {
+    await create(page);
+    await openByRow(page);
+    await modal(page).locator('[name="down_payment"]').fill("5000");
+    await slowSaves(page);
+    await save(page).click();
+    await page.keyboard.press("Escape");
+    await expect(modal(page)).toBeHidden();
+    await expect(modal(page).locator(".flash")).toBeVisible();
+    await expect(modal(page).locator('[name="down_payment"]')).toHaveValue("5000");
+    await expect(modal(page)).not.toHaveAttribute("aria-busy");
   });
 
   test("two people edit the same order: the second is told", async ({ page }) => {

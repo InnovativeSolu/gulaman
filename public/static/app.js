@@ -290,7 +290,7 @@ document.addEventListener("submit", function (e) {
       // Another order is open: refreshing now would throw away what was typed there.
       modal.addEventListener("close", refresh, { once: true });
     }, function (html, status) {
-      if (mine !== opened || !show(html, form.action, true)) failed(problem(status));
+      answer(function () { if (!show(html, form.action, true)) failed(problem(status)); });
     }, failed);
   });
 })();

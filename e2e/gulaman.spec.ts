@@ -50,7 +50,7 @@ test.describe("admin", () => {
     await page.goto("/products");                              await checkPage(page, info, "admin-products");
     await page.goto("/analytics?year=2027&month=1");           await checkPage(page, info, "admin-analytics");
     await page.goto("/analytics?year=2031&month=5");           await checkPage(page, info, "admin-analytics-empty");
-    await page.goto("/orders/999999");
+    await page.goto("/orders/999999");                         await checkPage(page, info, "admin-not-found");
     expect((await page.request.get("/orders/999999")).status()).toBe(404);
   });
 
@@ -76,6 +76,20 @@ test.describe("admin", () => {
     expect(box.y).toBeGreaterThanOrEqual(apply.y + apply.height);
     await page.getByRole("link", { name: "Clear" }).click();
     await expect(names).toHaveCount(3);
+  });
+
+  test("phone: the date filters are usable before the first product exists", async ({ page }) => {
+    test.skip(page.viewportSize()!.width > 600, "phone only");
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/orders");
+      const before = await page.getByLabel("From").evaluate(e => e.clientWidth);
+      await page.evaluate(() => document.querySelector(".picks")!.remove());          // what the page has then
+      for (const name of ["From", "To"])
+        expect(await page.getByLabel(name, { exact: true }).evaluate(e => e.clientWidth), `${name} at ${width}`).toBeGreaterThan(100);
+      expect(await page.getByLabel("From").evaluate(e => e.clientWidth)).toBe(before);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    }
   });
 
   test("phone: the first orders are on the screen without scrolling", async ({ page }) => {
@@ -177,6 +191,7 @@ test.describe("admin", () => {
     await page.getByRole("button", { name: /remove this product/i }).last().click();
     await expect(page.locator(".line")).toHaveCount(2);
     await page.click('form.order button[type="submit"]');
+    await expect(page.locator("main > .flash")).toContainText("Order added.");
     await page.goto(await orderPage(page, name));
     await expect(page.locator("dl")).toContainText("₱1,200.30");
     await expect(page.locator("dd.bal")).toHaveText("₱1,050.30");              // the server's own sum
@@ -190,7 +205,7 @@ test.describe("admin", () => {
     await page.goto("/orders/new?date=2027-01-15");
     await fillOrder(page, name, "100");
     await page.click('form.order button[type="submit"]');
-    await expect(page).toHaveURL(/\/orders/);                 // back on the list after saving
+    await expect(page).toHaveURL(/\/orders$/);                // back on the list after saving
     await page.goto(await orderPage(page, name));
     await page.getByRole("link", { name: /edit/i }).click();
     await page.fill('[name="price"]', "250");

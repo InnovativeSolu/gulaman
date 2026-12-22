@@ -86,7 +86,7 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
   dl{grid-template-columns:110px 1fr}
   .who{display:none}
   .filters input[type=search]{flex:1 1 100%}
-  .filters label:not(.check){flex:1 1 0;min-width:0}
+  .filters label:not(.check){flex:1 1 calc(50% - 4px);min-width:0}     /* From and To fill a line, also without products */
   .filters input[type=date]{flex:1;width:0;padding:8px}
   .filters select{flex:1;min-width:0}
   .picks{flex-basis:100%;flex-wrap:nowrap}

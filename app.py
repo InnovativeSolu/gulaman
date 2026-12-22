@@ -27,6 +27,7 @@ from flask import (
     url_for,
 )
 from psycopg.rows import dict_row
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -120,6 +121,20 @@ def _headers(resp):
     return resp
 
 # ---------- db ----------
+ERRORS = {403: ("Not allowed", "Your login is not allowed to do this."),
+          404: ("Not found", "This page does not exist. If it was an order, it may have been deleted.")}
+
+@app.errorhandler(HTTPException)
+def error_page(e):
+    """Errors as a normal page with the menu. Uses no database: that may be what failed."""
+    if e.code is None or e.code < 400:
+        return e
+    title, text = ERRORS.get(e.code) or (
+        ("Something went wrong", "Please try again in a moment. If you were saving, check first whether it was saved.")
+        if e.code >= 500 else ("Something is wrong with this request", "Go back and try again."))
+    keep = [(k, v) for k, v in e.get_headers() if k.lower() != "content-type"]       # e.g. Allow
+    return render_template("error.html", title=title, text=text), e.code, keep
+
 def connect():
     # prepare_threshold=None: Neon's pooler (PgBouncer, transaction mode) can't keep
     # prepared statements between transactions.
@@ -521,7 +536,8 @@ def orders():
 
 def get_order(oid, lock=False):
     """The order and its product lines, or a 404. lock: nobody else can change it until this request ends."""
-    o = db().execute("SELECT * FROM orders WHERE id=%s" + (" FOR UPDATE" if lock else ""), (oid,)).fetchone()
+    sql = "SELECT * FROM orders WHERE id=%s FOR UPDATE" if lock else "SELECT * FROM orders WHERE id=%s"
+    o = db().execute(sql, (oid,)).fetchone()
     if not o:
         abort(404)
     return o, db().execute("SELECT * FROM order_items WHERE order_id=%s ORDER BY id", (oid,)).fetchall()

@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p>{{ text }}</p>
+<p class="actions">{% if session.get('user') %}<a class="btn primary" href="{{ url_for('orders') }}">All orders</a>
+<a class="btn" href="{{ url_for('calendar_view') }}">Calendar</a>{% else %}<a class="btn primary" href="{{ url_for('login') }}">Log in</a>{% endif %}</p>
+{% endblock %}

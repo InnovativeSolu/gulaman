@@ -212,7 +212,7 @@ def test_saving_while_the_app_starts_elsewhere(app, admin):
         try:
             while not stop.is_set():
                 app.init_db()
-        except Exception as e:
+        except app.psycopg.Error as e:
             errors.append(repr(e))
     app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
     t = threading.Thread(target=starts); t.start()
@@ -385,6 +385,24 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
 
 def test_delete_missing_is_404(admin):
     assert admin.post("/orders/999/delete").status_code == 404
+
+
+def test_errors_are_normal_pages(app, admin, viewer, monkeypatch):
+    """Same status code as before, but with the menu and a way back."""
+    out = app.app.test_client()
+    for c, url, code, text in [(admin, "/orders/999", 404, "may have been deleted"), (admin, "/nope", 404, "Not found"),
+                               (viewer, "/orders/new", 403, "not allowed"), (admin, "/orders?q=%00", 400, "Something is wrong"),
+                               (admin, "/logout", 405, "Something is wrong"), (out, "/nope", 404, "Not found")]:
+        r = c.get(url)
+        html = r.get_data(as_text=True)
+        assert r.status_code == code and text in html and "Gulaman Orders</a>" in html, url
+        assert ("Logout" in html) == (c is not out) and 'class="card' not in html      # app.js: a card is an order
+        assert r.headers["Cache-Control"] == "no-store"
+    assert "Allow" in admin.get("/logout").headers
+    app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
+    monkeypatch.setattr(app, "db", lambda: 1 / 0)                                    # as when the database is away
+    r = admin.get("/orders")
+    assert r.status_code == 500 and b"Something went wrong" in r.data and b"ZeroDivision" not in r.data
 
 
 # ---------- security ----------
