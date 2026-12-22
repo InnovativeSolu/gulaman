@@ -1,5 +1,6 @@
 import datetime
 import os
+import re
 
 import pytest
 from conftest import ORDER
@@ -416,17 +417,143 @@ def _add(admin, **kw):
     assert admin.post("/orders/new", data={**ORDER, **kw}).status_code == 302
 
 
-def test_upcoming_past_and_search(app, admin):
-    today = datetime.date.today()
-    _add(admin, customer_name="Future Fe", order_date=(today + datetime.timedelta(days=3)).isoformat())
-    _add(admin, customer_name="Old Olga", order_date=(today - datetime.timedelta(days=3)).isoformat())
-    up = admin.get("/orders").data
-    assert b"Future Fe" in up and b"Old Olga" not in up
-    past = admin.get("/orders?when=past").data
-    assert b"Old Olga" in past and b"Future Fe" not in past
-    found = admin.get("/orders?q=olg").data
-    assert b"Old Olga" in found and b"Future Fe" not in found
-    assert b"Old Olga" not in admin.get("/orders?q=%25").data      # % is literal, not wildcard
+def _names(html):
+    """Customer names in the list, top to bottom."""
+    return re.findall(r'data-label="Customer"><a [^>]*>([^<]*)</a>', html.get_data(as_text=True))
+
+
+def _list(client, **filters):
+    """Names on /orders. from_ = the "from" filter (from is a Python word)."""
+    r = client.get("/orders", query_string={k.rstrip("_"): v for k, v in filters.items()})
+    assert r.status_code == 200
+    return _names(r)
+
+
+def test_orders_are_newest_first_and_one_day_is_by_time(app, admin):
+    for name, day, time in [("Untimed", "2026-12-10", ""), ("Blank", "2026-12-10", ""), ("Early", "2026-12-10", "08:00"),
+                            ("Late", "2026-12-10", "17:00"),
+                            ("Past", "2026-12-01", "09:00"), ("Next", "2027-01-05", "09:00"), ("Late 2", "2026-12-10", "17:00")]:
+        _add(admin, customer_name=name, order_date=day, order_time=time)
+    with app.connect() as con:                                # no time at all, as on very old rows
+        con.execute("UPDATE orders SET order_time = NULL WHERE customer_name = 'Untimed'")
+    assert _list(admin) == ["Next", "Late 2", "Late", "Early", "Blank", "Untimed", "Past"]
+    assert _list(admin, from_="2026-12-10", to="2026-12-10") == ["Early", "Late", "Late 2", "Untimed", "Blank"]
+
+
+def test_search(app, admin):
+    _add(admin, customer_name="Future Fe")
+    _add(admin, customer_name="Old Olga")
+    assert _list(admin, q="olg") == ["Old Olga"]
+    assert _list(admin, q="%") == _list(admin, q="_") == []      # literal, not wildcards
+
+
+def test_date_range_and_status_filters(app, admin):
+    for i, day in enumerate(["2026-12-01", "2026-12-15", "2026-12-31"], 1):
+        _add(admin, customer_name=f"D{i}", order_date=day)
+    admin.post("/orders/2/edit", data={**ORDER, "customer_name": "D2", "order_date": "2026-12-15", "status": "confirmed"})
+    assert _list(admin, from_="2026-12-15") == ["D3", "D2"]
+    assert _list(admin, to="2026-12-15") == ["D2", "D1"]
+    assert _list(admin, from_="2026-12-02", to="2026-12-30") == ["D2"]
+    assert _list(admin, status="confirmed") == ["D2"]
+    assert _list(admin, status="nonsense") == ["D3", "D2", "D1"]
+    assert _list(admin, from_="2026-12-15", status="pending", q="d") == ["D3"]
+
+
+def test_wrong_dates_are_explained(app, admin):
+    _add(admin, order_date="2026-12-15")
+    bad = admin.get("/orders?from=2026-02-30&to=junk").get_data(as_text=True)
+    assert "“From” is not a real date" in bad and "“To” is not a real date" in bad and "Ana" in bad
+    swapped = admin.get("/orders?from=2026-12-31&to=2026-12-01").get_data(as_text=True)
+    assert "“From” is after “To”" in swapped and "No orders match" in swapped
+    assert "is after" not in admin.get("/orders?from=2026-12-15&to=2026-12-15").get_data(as_text=True)
+
+
+def _quantities(html):
+    """The box under the filters: {product: quantity}, or None when there is no box."""
+    box = re.search(r'<section class="card totals".*?</section>', html, re.DOTALL)
+    return box and dict(re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", box[0]))
+
+
+def test_product_filter_and_quantity_box(app, admin):
+    add_product(admin, "Leche flan", "120")
+    add_product(admin, "Sago", "50")
+    _add(admin, customer_name="Both", product_id=["1", "2", "1"], qty=["2", "3", "4"], price=["300", "120", "300"])
+    _add(admin, customer_name="Flan", product_id="2", qty="1500")
+    _add(admin, customer_name="Sago", product_id="3", qty="7")
+    _add(admin, customer_name="Gone", product_id="1", qty="100")
+    admin.post("/orders/4/edit", data={**ORDER, "customer_name": "Gone", "qty": "100", "status": "cancelled"})
+    with app.connect() as con:
+        con.execute("INSERT INTO orders (customer_name, order_date, items) VALUES ('Older', '2026-12-01', '3 trays')")
+
+    def show(qs):
+        r = admin.get("/orders?" + qs)
+        return sorted(_names(r)), _quantities(r.get_data(as_text=True))
+    everyone = ["Both", "Flan", "Gone", "Older", "Sago"]
+    assert show("") == (everyone, None)                                      # no product chosen, no box
+    assert show("status=pending&q=o") == (["Both", "Older", "Sago"], None)
+    assert show("product=1") == (["Both", "Gone"], {"Gulaman": "6"})         # both lines, not the cancelled order
+    assert show("product=1&product=2") == (["Both", "Flan", "Gone"], {"Gulaman": "6", "Leche flan": "1,503"})
+    assert show("product=1&status=cancelled") == (["Gone"], {"Gulaman": "100"})
+    assert show("product=3&q=both") == ([], {"Sago": "0"})
+    assert show("product=1&product=2&q=both") == (["Both"], {"Gulaman": "6", "Leche flan": "3"})
+    assert show("product=99&product=abc") == (everyone, None)
+    html = admin.get("/orders?product=1").get_data(as_text=True)
+    assert "Cancelled orders are not counted." in html
+    assert "Cancelled orders only." in admin.get("/orders?product=1&status=cancelled").get_data(as_text=True)
+
+
+def test_orders_pages(app, admin):
+    with app.connect() as con:                                # 45 on one day and hour: only the id tells them apart
+        for i in range(1, 46):
+            oid = con.execute("INSERT INTO orders (customer_name, order_date, order_time, items, status) VALUES "
+                              "(%s, '2026-12-10', '10:00', 'x', 'pending') RETURNING id", (f"N{i}",)).fetchone()["id"]
+            con.execute("INSERT INTO order_items (order_id, product_id, product_name, unit_price, qty) "
+                        "VALUES (%s, 1, 'Gulaman', 1, 2)", (oid,))
+    pages = [_list(admin, page=n) for n in (1, 2, 3)]
+    assert [len(p) for p in pages] == [20, 20, 5]
+    assert [*pages[0], *pages[1], *pages[2]] == [f"N{i}" for i in range(45, 0, -1)]       # every order once, in order
+    for junk in ("0", "-1", "abc", "", "1.5", "٢"):
+        assert _list(admin, page=junk) == pages[0], junk
+    for far in ("4", "999999999"):
+        assert _list(admin, page=far) == pages[2], far
+    html = admin.get("/orders?q=N&product=1&status=pending&from=2026-12-01&page=2").get_data(as_text=True)
+    assert _quantities(html) == {"Gulaman": "90"}                      # all 45 orders, not the 20 shown
+    links = [h.replace("&amp;", "&") for h in re.findall(r'<a class="btn" href="([^"]*page=[^"]*)"', html)]
+    assert len(links) == 2 and "page=1" in links[0] and "page=3" in links[1]
+    assert all(x in links[1] for x in ("q=N", "product=1", "status=pending", "from=2026-12-01"))
+    assert len(_names(admin.get(links[1]))) == 5
+    assert "Page 1 of" not in admin.get("/orders?q=N44").get_data(as_text=True)
+
+
+def test_page_links_cannot_be_steered_by_extra_words_in_the_address(app, admin):
+    with app.connect() as con:
+        con.execute("INSERT INTO orders (customer_name, order_date, items) SELECT 'A', '2026-12-10', 'x' FROM generate_series(1, 21)")
+    html = admin.get("/orders?_scheme=javascript&_external=1&_anchor=x&endpoint=logout").get_data(as_text=True)
+    assert 'href="/orders?page=2"' in html
+
+
+def test_calendar_day_opens_that_day(app, admin):
+    _add(admin, customer_name="Ana", order_date="2026-12-10")
+    _add(admin, customer_name="Ben", order_date="2026-12-11")
+    assert b'href="/orders?from=2026-12-10&amp;to=2026-12-10"' in admin.get("/calendar?year=2026&month=12").data
+    html = admin.get("/orders?from=2026-12-10&to=2026-12-10")
+    assert _names(html) == ["Ana"] and b'href="/orders/new?date=2026-12-10"' in html.data
+
+
+def test_products_pages_save_only_the_page_shown(app, admin):
+    with app.connect() as con:
+        con.execute("INSERT INTO products (name, price) SELECT 'P' || lpad(n::text, 2, '0'), 10 FROM generate_series(1, 24) n")
+    html = admin.get("/products?page=2").get_data(as_text=True)
+    ids = re.findall(r'name="id" value="(\d+)"', html)
+    assert len(ids) == 5 and 'action="/products/save?page=2"' in html and "Page 2 of 2" in html
+    data = {"id": ids, "name": [f"New {i}" for i in ids], "price": ["99"] * 5, "active": ids}
+    r = admin.post("/products/save?page=2", data={**data, "price": ["99", "0", "99", "99", "99"]})
+    assert r.status_code == 400 and b"Page 2 of 2" in r.data and b'value="New ' in r.data
+    r = admin.post("/products/save?page=2", data=data)
+    assert r.status_code == 302 and r.location.endswith("/products?page=2")
+    assert sum(p["price"] == 99 for p in rows(app, "products")) == 5
+    for junk in ("0", "abc", "99"):
+        assert admin.get("/products", query_string={"page": junk}).status_code == 200
 
 
 def test_new_order_prefills_date(admin):

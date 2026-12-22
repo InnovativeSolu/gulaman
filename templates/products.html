@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pager.html" import pager %}
 {% block content %}
 <h1>Products</h1>
 <form method="post" action="{{ url_for('products') }}" class="card product">
@@ -7,8 +8,8 @@
   <button type="submit">Add product</button>
 </form>
 {% if products %}
-<p class="muted">A new price applies to new orders only. Untick “Can be ordered” to hide a product from the order form.</p>
-<form method="post" action="{{ url_for('products_save') }}" class="products">
+<p class="muted">A new price applies to new orders only. Untick “Can be ordered” to hide a product from the order form.{% if last > 1 %} Save before going to another page.{% endif %}</p>
+<form method="post" action="{{ url_for('products_save', page=page if page > 1 else None) }}" class="products">
   {% for p in products %}
   <div class="card product{{ ' off' if not p['active'] }}" role="group" aria-label="{{ p['name'] }}">
     <input type="hidden" name="id" value="{{ p['id'] }}">
@@ -19,6 +20,7 @@
   {% endfor %}
   <button type="submit">Save changes</button>
 </form>
+{{ pager('products', page, last) }}
 {% else %}
 <p class="empty-state">No products yet. Add the first one above, then it can be chosen in an order.</p>
 {% endif %}

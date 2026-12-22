@@ -167,10 +167,11 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
     admin, anon = clients["admin"], clients["logged out"]
     got = {"login username": anon.post("/login", data={"username": value, "password": "x"}),
            "login password": anon.post("/login", data={"username": "admin", "password": value})}
-    for k in ("q", "date", "status", "when"):
+    for k in ("q", "from", "to", "status", "product", "page"):
         got[f"orders ?{k}"] = admin.get("/orders", query_string={k: value})
     for k in ("year", "month"):
         got[f"calendar ?{k}"] = admin.get("/calendar", query_string={k: value})
+    got["products ?page"] = admin.get("/products", query_string={"page": value})
     got["new ?date"] = admin.get("/orders/new", query_string={"date": value})
     for k in ORDER:
         got[f"form {k}"] = admin.post("/orders/new", data={**ORDER, k: value})

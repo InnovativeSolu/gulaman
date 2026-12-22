@@ -1,28 +1,34 @@
 {% extends "base.html" %}
+{% from "_pager.html" import pager %}
 {% block content %}
 <div class="pagehead">
-  <h1>{% if date %}Orders &mdash; {{ date }}{% elif q %}Search: “{{ q }}”{% elif when == 'past' %}Past orders{% else %}Upcoming orders{% endif %}</h1>
+  <h1>Orders{% if day %} &mdash; {{ day }}{% endif %}</h1>
   {% if session.get('role') == 'admin' %}
-  <a class="btn primary" href="{{ url_for('order_new', date=date) if date else url_for('order_new') }}">+ New order{% if date %} this day{% endif %}</a>
+  <a class="btn primary" href="{{ url_for('order_new', date=day or None) }}">+ New order{% if day %} this day{% endif %}</a>
   {% endif %}
 </div>
-{% if not date and not q %}
-<nav class="tabs" aria-label="Which orders">
-  <a href="{{ url_for('orders', status=status or None) }}" {% if when != 'past' %}aria-current="page"{% endif %}>Upcoming</a>
-  <a href="{{ url_for('orders', when='past', status=status or None) }}" {% if when == 'past' %}aria-current="page"{% endif %}>Past</a>
-</nav>
-{% endif %}
 <form class="filters" method="get">
-  {% if when == 'past' %}<input type="hidden" name="when" value="past">{% endif %}
-  <input type="search" name="q" value="{{ q }}" placeholder="Customer or contact" aria-label="Search customer or contact">
-  <input type="date" name="date" value="{{ date }}" aria-label="Date">
+  <input type="search" name="q" maxlength="100" value="{{ q }}" placeholder="Customer or contact" aria-label="Search customer or contact">
+  <label>From <input type="date" name="from" value="{{ start }}"></label>
+  <label>To <input type="date" name="to" value="{{ end }}"></label>
+  {% if products %}
+  <div class="picks" role="group" aria-label="Products (an order with any of the ticked ones is shown)">
+    {% for p in products %}<label class="check"><input type="checkbox" name="product" value="{{ p['id'] }}" {{ 'checked' if p['id'] in ids }}> {{ p['name'] }}{{ ' (hidden)' if not p['active'] }}</label>{% endfor %}
+  </div>
+  {% endif %}
   <select name="status" aria-label="Status">
     <option value="">All statuses</option>
     {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s|capitalize }}</option>{% endfor %}
   </select>
-  <button type="submit">Filter</button>
+  <button type="submit">Apply</button>
   <a class="btn" href="{{ url_for('orders') }}">Clear</a>
 </form>
+{% if totals %}
+<section class="card totals" aria-label="Quantity of each chosen product">
+  <dl>{% for name, qty in totals %}<dt>{{ name }}</dt><dd>{{ '{:,}'.format(qty) }}</dd>{% endfor %}</dl>
+  <p class="hint">Quantity in all matching orders, on every page. {{ 'Cancelled orders only.' if status == 'cancelled' else 'Cancelled orders are not counted.' }}</p>
+</section>
+{% endif %}
 {% if orders %}
 <div class="listbox">
 <table class="list">
@@ -43,11 +49,12 @@
   </tbody>
 </table>
 </div>
+{{ pager('orders', page, last, filters) }}
 <dialog id="order-modal" aria-label="Order">
   <button type="button" class="btn modal-close" data-close aria-label="Close">&times;</button>
   <div class="modal-body"></div>
 </dialog>
 {% else %}
-<p class="empty-state">No {{ 'past ' if when == 'past' and not date and not q }}orders{% if date %} on {{ date }}{% elif q %} match “{{ q }}”{% elif when != 'past' %} coming up{% endif %}.</p>
+<p class="empty-state">{% if day and filters|length == 2 %}No orders on {{ day }}.{% elif filters %}No orders match. <a href="{{ url_for('orders') }}">Show every order</a>{% else %}No orders yet.{% endif %}</p>
 {% endif %}
 {% endblock %}

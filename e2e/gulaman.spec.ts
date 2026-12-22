@@ -29,10 +29,11 @@ test.describe("admin", () => {
 
   test("calendar, lists, detail, forms", async ({ page }, info) => {
     await page.goto(JAN);                                      await checkPage(page, info, "admin-calendar");
-    await page.goto("/orders");                                await checkPage(page, info, "admin-orders-upcoming");
-    await page.goto("/orders?when=past");                      await checkPage(page, info, "admin-orders-past-empty");
+    await page.goto("/orders");                                await checkPage(page, info, "admin-orders");
+    await page.goto("/orders?product=1&product=2&status=confirmed");
+                                                               await checkPage(page, info, "admin-orders-filtered");
     await page.goto("/orders?q=nobody-matches-this");          await checkPage(page, info, "admin-search-empty");
-    await page.goto("/orders?date=2027-01-08");                await checkPage(page, info, "admin-orders-day");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");                await checkPage(page, info, "admin-orders-day");
     await page.goto("/orders/3");                              await checkPage(page, info, "admin-detail-long", { mask: MASK });
     await page.goto("/orders/1/edit");                         await checkPage(page, info, "admin-edit-form");
     await page.goto("/orders/new?date=2027-01-15");            await checkPage(page, info, "admin-new-form");
@@ -49,6 +50,68 @@ test.describe("admin", () => {
     await page.goto("/products");                              await checkPage(page, info, "admin-products");
     await page.goto("/orders/999999");
     expect((await page.request.get("/orders/999999")).status()).toBe(404);
+  });
+
+  test("filters: typed and ticked, applied together, and cleared", async ({ page }) => {
+    const names = page.locator("[data-order] a");
+    await page.goto("/orders");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Orders");
+    await expect(names).toHaveText(["Carla Dizon-Villanueva de los Santos", "Ben Santos", "Ana Reyes"]);   // newest first
+    await expect(page.locator(".totals")).toHaveCount(0);
+    await page.getByLabel("Gulaman").check();
+    await page.getByLabel("Leche flan").check();
+    await page.getByLabel("From").pressSequentially("01082027");
+    await page.getByLabel("To", { exact: true }).pressSequentially("01082027");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-08&product=1&product=2/);
+    await expect(names).toHaveText(["Ana Reyes", "Ben Santos"]);                         // one day: by time
+    await expect(page.locator(".totals dt")).toHaveText(["Gulaman", "Leche flan"]);
+    await expect(page.locator(".totals dd")).toHaveText(["4", "2"]);
+    const apply = (await page.getByRole("button", { name: "Apply" }).boundingBox())!;    // the box is below the buttons
+    const clear = (await page.getByRole("link", { name: "Clear" }).boundingBox())!;
+    const box = (await page.locator(".totals").boundingBox())!;
+    expect(clear.y).toBe(apply.y);
+    expect(box.y).toBeGreaterThanOrEqual(apply.y + apply.height);
+    await page.getByRole("link", { name: "Clear" }).click();
+    await expect(names).toHaveCount(3);
+  });
+
+  test("phone: the first orders are on the screen without scrolling", async ({ page }) => {
+    test.skip(page.viewportSize()!.width > 600, "phone only");
+    for (const [url, share] of [["/orders", 0.5], ["/orders?product=1&product=2", 0.65]] as const) {
+      await page.goto(url);
+      const top = (await page.locator(".listbox").boundingBox())!.y;
+      expect(top, url).toBeLessThan(page.viewportSize()!.height * share);
+    }
+  });
+
+  test("many orders and products: 20 on a page", async ({ page }, info) => {
+    const name = "Pager check", post = (url: string, form: any) => page.request.post(url, { form });
+    try {
+      for (let i = 0; i < 21; i++)
+        await post("/orders/new", { customer_name: name, contact: "09171234567", order_date: "2027-02-15", product_id: 1,
+                                    qty: 1, price: 300, delivery_fee: 0, down_payment: 0 });
+      await page.goto(`/orders?q=${encodeURIComponent(name)}&product=1`);
+      await expect(page.locator("[data-order]")).toHaveCount(20);
+      await expect(page.locator(".totals dd")).toHaveText("21");
+      await checkPage(page, info, "admin-orders-paged");
+      await page.getByRole("link", { name: /next/i }).click();
+      await expect(page.locator("[data-order]")).toHaveCount(1);
+      await expect(page.getByLabel("Gulaman")).toBeChecked();                            // the filters are still there
+      await page.locator("[data-order] td").nth(3).click();                              // saving comes back to page 2
+      await page.locator("#order-modal").getByRole("button", { name: "Save changes" }).click();
+      await expect(page.locator("main > .flash")).toContainText("Order updated.");
+      await expect(page.locator(".pager")).toContainText("Page 2 of 2");
+      await page.getByRole("link", { name: /previous/i }).click();
+      await expect(page.locator("[data-order]")).toHaveCount(20);
+    } finally {
+      for (let html = "x"; html; ) {
+        html = await (await page.request.get(`/orders?q=${encodeURIComponent(name)}`)).text();
+        const ids = new Set([...html.matchAll(/\/orders\/(\d+)/g)].map(m => m[1]));
+        for (const id of ids) await post(`/orders/${id}/delete`, {});
+        if (!ids.size) html = "";
+      }
+    }
   });
 
   test("contact number keeps digits and spaces them while typing", async ({ page }) => {

@@ -419,36 +419,77 @@ def calendar_view():
                            prev=prev, nxt=nxt)
 
 # ---------- orders ----------
+PER_PAGE = 20
+
+def page_of(total):
+    """(page to show, last page) for ?page=. Junk is page 1; too far is the last page."""
+    last = max(1, -(-total // PER_PAGE))
+    raw = request.args.get("page", "")
+    return (min(max(int(raw), 1), last) if re.fullmatch(r"[0-9]{1,9}", raw) else 1), last
+
+def filter_date(key, label):
+    """A date filter as ISO text; "" when empty, or when it is not a date (and says so)."""
+    raw = request.args.get(key, "").strip()
+    try:
+        return datetime.date.fromisoformat(raw).isoformat() if raw else ""
+    except ValueError:
+        flash(f"“{label}” is not a real date, so it was not used.")
+        return ""
+
 @app.route("/orders")
 @login_required
 def orders():
-    """Default: upcoming orders (today onward), soonest first.
-    ?when=past -> older orders, newest first. ?date= one day. ?q= customer/contact search."""
-    today = local_today().isoformat()
-    q = "SELECT * FROM orders WHERE 1=1"
-    args = []
-    date = request.args.get("date", "").strip()
-    status = request.args.get("status", "")
+    """Every order, newest delivery date first. Filters: ?q= customer/contact, ?from= &to= dates,
+    ?status=, and ?product= (repeatable: an order matches if it has any of them)."""
     search = request.args.get("q", "").strip()[:100]
-    when = "past" if request.args.get("when") == "past" else "upcoming"
-    if date:
-        q += " AND order_date = %s"; args.append(date)
-    elif not search:
-        q += " AND order_date >= %s" if when == "upcoming" else " AND order_date < %s"
-        args.append(today)
-    if status in STATUSES:
-        q += " AND status = %s"; args.append(status)
+    start, end = filter_date("from", "From"), filter_date("to", "To")
+    if start and end and start > end:
+        flash("“From” is after “To”, so no orders match. Swap the two dates.")
+    status = request.args.get("status", "")
+    status = status if status in STATUSES else ""
+    products = db().execute("SELECT * FROM products ORDER BY lower(name)").fetchall()
+    asked = request.args.getlist("product")
+    chosen = [p for p in products if str(p["id"]) in asked]
+    ids = [p["id"] for p in chosen]
+    products.sort(key=lambda p: p["id"] not in ids)     # ticked ones first: on a phone the row scrolls
+
+    where, args = "TRUE", []        # fixed text only; every value goes in args
+    if start:
+        where += " AND order_date >= %s"; args.append(start)
+    if end:
+        where += " AND order_date <= %s"; args.append(end)
+    if status:
+        where += " AND status = %s"; args.append(status)
     if search:
         # Contacts are stored as 0917 434 9999; also find them typed without spaces.
-        q += (" AND (customer_name ILIKE %s ESCAPE '\\' OR contact ILIKE %s ESCAPE '\\'"
-              " OR replace(contact, ' ', '') LIKE %s ESCAPE '\\')")
+        where += (" AND (customer_name ILIKE %s ESCAPE '\\' OR contact ILIKE %s ESCAPE '\\'"
+                  " OR replace(contact, ' ', '') LIKE %s ESCAPE '\\')")
         like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         args += [like, like, like.replace(" ", "")]
-    desc = (when == "past" and not date) or bool(search)
-    q += " ORDER BY order_date {0}, order_time {0}".format("DESC" if desc else "ASC")
-    rows = db().execute(q, args).fetchall()
-    return render_template("orders.html", orders=rows, statuses=STATUSES, date=date,
-                           status=status if status in STATUSES else "", q=search, when=when)
+    if ids:
+        where += (" AND EXISTS (SELECT 1 FROM order_items i"
+                  " WHERE i.order_id = orders.id AND i.product_id = ANY(%s))")
+        args.append(ids)
+
+    # bandit B608 is a false positive below: where and order are built from fixed text only
+    count = db().execute("SELECT count(*) AS n FROM orders WHERE " + where, args).fetchone()["n"]  # nosec B608
+    page, last = page_of(count)
+    day = start if start == end else ""
+    order = ("NULLIF(order_time, '') NULLS LAST, id" if day else     # one day: in delivery order
+             "order_date DESC, NULLIF(order_time, '') DESC NULLS LAST, id DESC")
+    rows = db().execute("SELECT * FROM orders WHERE " + where + " ORDER BY " + order  # nosec B608
+                        + " LIMIT %s OFFSET %s", [*args, PER_PAGE, (page - 1) * PER_PAGE]).fetchall()
+    totals = []
+    if chosen:
+        live = "" if status == "cancelled" else " AND status IS DISTINCT FROM 'cancelled'"
+        sums = {r["product_id"]: r["n"] for r in db().execute(
+            "SELECT product_id, SUM(qty) AS n FROM order_items JOIN orders ON orders.id = order_id "  # nosec B608
+            "WHERE product_id = ANY(%s) AND " + where + live + " GROUP BY product_id", [ids, *args])}
+        totals = [(p["name"], sums.get(p["id"], 0)) for p in chosen]
+    filters = {k: v for k, v in (("q", search), ("from", start), ("to", end), ("status", status),
+                                 ("product", ids)) if v}
+    return render_template("orders.html", orders=rows, statuses=STATUSES, products=products, ids=ids,
+                           q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day, page=page, last=last)
 
 def get_order(oid):
     """The order and its product lines, or a 404."""
@@ -563,9 +604,12 @@ def products_page(errors=(), new=None, rows=None):
     """new / rows = what was typed, shown again after an error."""
     for e in errors:
         flash(e)
+    page, last = page_of(db().execute("SELECT count(*) AS n FROM products").fetchone()["n"])
     if rows is None:
-        rows = db().execute("SELECT * FROM products ORDER BY active DESC, lower(name)").fetchall()
-    return render_template("products.html", products=rows, new=new or {}), 400 if errors else 200
+        rows = db().execute("SELECT * FROM products ORDER BY active DESC, lower(name) LIMIT %s OFFSET %s",
+                            (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
+    return (render_template("products.html", products=rows, new=new or {}, page=page, last=last),
+            400 if errors else 200)
 
 @app.route("/products", methods=["GET", "POST"])
 @login_required
@@ -612,7 +656,7 @@ def products_save():
     if errors:
         return products_page(errors, rows=typed)
     flash("Products saved.")
-    return redirect(url_for("products"))
+    return redirect(url_for("products", page=request.args.get("page")))
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)   # local dev only

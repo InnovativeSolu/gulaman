@@ -15,9 +15,9 @@ a{color:var(--accent2)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)}
 .brand{font-weight:700;text-decoration:none;color:var(--accent2);padding:8px 0;display:inline-flex;align-items:center;min-height:44px}
-nav{display:flex;align-items:center;gap:4px;margin-left:auto;flex-wrap:wrap}
-nav a{text-decoration:none;color:var(--ink);padding:10px 8px;border-radius:8px}
-nav a:hover{background:var(--hover)}
+header nav{display:flex;align-items:center;gap:4px;margin-left:auto;flex-wrap:wrap}
+header nav a{text-decoration:none;color:var(--ink);padding:10px 8px;border-radius:8px}
+header nav a:hover{background:var(--hover)}
 .who{color:var(--muted);font-size:.875rem;padding:0 8px}
 main{max-width:900px;margin:16px auto;padding:0 16px}
 h1{margin:0 0 16px;font-size:1.5rem;line-height:1.25}
@@ -39,12 +39,19 @@ button:hover,.btn:hover{filter:brightness(.95)}
 .actions form{margin:0}
 .pagehead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .pagehead h1{margin:0}
-.tabs{margin:0 0 12px;gap:4px}
-.tabs a{border:1px solid var(--line);background:var(--card)}
-.tabs a[aria-current]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;align-items:center}
 .filters input,.filters select{width:auto;margin:0}
 .filters input[type=search]{flex:1;min-width:180px}
+.filters label{display:flex;align-items:center;gap:8px;margin:0}
+.picks{flex:1 1 400px;min-width:0;display:flex;flex-wrap:wrap;gap:8px;max-height:96px;overflow:auto}
+.picks label{padding:0 12px;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;background:var(--card);color:var(--ink);white-space:nowrap;cursor:pointer}
+.picks input:focus-visible{outline-offset:-3px}
+.totals{padding:12px 16px;margin-bottom:16px}
+.totals dl{margin:0;grid-template-columns:minmax(0,max-content) auto;justify-content:start;gap:4px 24px}
+.totals dt{color:var(--ink);overflow-wrap:anywhere}
+.totals dd{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.totals p{margin:4px 0 0}
+.pager{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:16px}
 table{width:100%;border-collapse:collapse}
 .list th,.list td{padding:8px;border-bottom:1px solid var(--line);text-align:left;font-size:.9375rem}
 .list th{color:var(--muted);font-weight:600;font-size:.8125rem}
@@ -78,8 +85,11 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
   .badge{float:none;display:block;width:fit-content;margin-top:2px}
   dl{grid-template-columns:110px 1fr}
   .who{display:none}
-  .filters input,.filters select{flex:1 1 100%;width:100%}
-  .filters button,.filters .btn{flex:1 1 40%}
+  .filters input[type=search]{flex:1 1 100%}
+  .filters label:not(.check){flex:1 1 0;min-width:0}
+  .filters input[type=date]{flex:1;width:0;padding:8px}
+  .filters select{flex:1;min-width:0}
+  .picks{flex-basis:100%;flex-wrap:nowrap}
   /* order list becomes stacked cards */
   .list thead{display:none}
   .list,.list tbody,.list tr,.list td{display:block}
@@ -124,8 +134,8 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
   .products>button{width:100%}
   /* admin menu on one row */
   header{gap:0 16px}
-  nav:not(.tabs){width:100%;gap:0;justify-content:space-between;font-size:.9375rem}
-  nav:not(.tabs) a,nav button.linklike{padding:10px 4px;min-height:44px;display:inline-flex;align-items:center}
+  header nav{width:100%;gap:0;justify-content:space-between;font-size:.9375rem}
+  header nav a,nav button.linklike{padding:10px 4px;min-height:44px;display:inline-flex;align-items:center}
 }
 /* orders list: the whole order is clickable */
 [data-order] a{color:inherit;font-weight:600;text-decoration:none}

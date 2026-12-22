@@ -77,7 +77,7 @@ test.describe("admin", () => {
     page.on("dialog", d => { ran = true; void d.dismiss(); });
     const text = `${NAME} "><img src=x onerror=alert(1)><script>alert(1)</script>`;
     const id = await create(page, text);
-    for (const url of ["/orders?date=2027-02-10", `/orders/${id}`, `/orders/${id}/edit`]) {
+    for (const url of ["/orders?from=2027-02-10&to=2027-02-10", `/orders/${id}`, `/orders/${id}/edit`]) {
       await page.goto(url);
       await expect(page.locator('img[src="x"]'), url).toHaveCount(0);
     }

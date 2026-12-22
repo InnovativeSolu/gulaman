@@ -19,7 +19,7 @@
       {% else %}
         {% set ds = "%s%02d"|format(prefix, day) %}
         <td class="{{ 'today' if ds == today else '' }}">
-          <a class="daycell {{ 'has' if counts.get(day) }}" href="{{ url_for('orders', date=ds) }}">
+          <a class="daycell {{ 'has' if counts.get(day) }}" href="{{ url_for('orders', **{'from': ds, 'to': ds}) }}">
             <span class="dnum">{{ day }}</span>
             {% if counts.get(day) %}<span class="badge" aria-label="{{ counts.get(day) }} orders">{{ counts.get(day) }}</span>{% endif %}
           </a>

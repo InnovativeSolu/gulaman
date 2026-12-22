@@ -44,7 +44,7 @@ test.describe("admin", () => {
   });
 
   test("looks right, and closes with the button, Cancel and Escape", async ({ page }, info) => {
-    await page.goto("/orders?date=2027-01-08");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     const ana = page.locator("[data-order]", { hasText: "Ana Reyes" });
     for (const close of [() => modal(page).getByRole("button", { name: "Close" }).click(),
                          () => modal(page).getByRole("link", { name: "Cancel" }).click(),
@@ -53,7 +53,7 @@ test.describe("admin", () => {
       await expect(modal(page).locator('[name="customer_name"]')).toHaveValue("Ana Reyes");
       await close();
       await expect(modal(page)).toBeHidden();
-      await expect(page).toHaveURL(/\/orders\?date=2027-01-08$/);
+      await expect(page).toHaveURL(/\/orders\?from=2027-01-08&to=2027-01-08$/);
     }
     await ana.locator("td").nth(3).click();
     await expect(modal(page).locator("#sum-total")).toHaveText("₱1,150.00");       // the form's own script runs
@@ -115,7 +115,7 @@ test.describe("admin", () => {
   });
 
   test("a slow order never replaces the one opened after it", async ({ page }) => {
-    await page.goto("/orders?date=2027-01-08");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     const slow = (await page.locator("[data-order]", { hasText: "Ana Reyes" }).getByRole("link").getAttribute("href"))!;
     await page.route(`**${slow}`, async route => { await new Promise(r => setTimeout(r, 1000)); await route.continue(); });
     await page.locator("[data-order]", { hasText: "Ana Reyes" }).locator("td").nth(3).click();
@@ -192,13 +192,12 @@ test.describe("admin", () => {
 
   test("phone: after a save the list is still where it was", async ({ page }) => {
     test.skip(page.viewportSize()!.width > 600, "phone only");
-    await create(page);
     await page.goto("/orders");
     const box = page.locator(".listbox"), top = () => box.evaluate(e => e.scrollTop);
-    await row(page).scrollIntoViewIfNeeded();
+    await page.locator("[data-order]").last().scrollIntoViewIfNeeded();
     const before = await top();
     expect(before).toBeGreaterThan(100);
-    await openByRow(page);
+    await page.locator("[data-order] td").last().click();
     await save(page).click();
     await expect(page.locator("main > .flash")).toContainText("Order updated.");
     expect(await top()).toBe(before);
@@ -206,7 +205,7 @@ test.describe("admin", () => {
 
   test("a browser without dialogs opens the order's own page", async ({ page }) => {
     await page.addInitScript(() => { delete (HTMLDialogElement.prototype as any).showModal; });
-    await page.goto("/orders?date=2027-01-08");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     await page.getByRole("link", { name: "Ana Reyes" }).click();
     await expect(page).toHaveURL(/\/orders\/1\/edit$/);
   });
@@ -236,7 +235,7 @@ test.describe("viewer", () => {
   test.use({ storageState: ".auth-viewer.json" });
 
   test("reads an order in the modal, without anything to write", async ({ page }, info) => {
-    await page.goto("/orders?date=2027-01-08");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
     await page.locator("[data-order]", { hasText: "Ana Reyes" }).locator("td").nth(3).click();
     await expect(modal(page)).toContainText("Gate code 1234");
     await expect(modal(page).locator("form, input, select, textarea")).toHaveCount(0);
