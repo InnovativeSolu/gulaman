@@ -191,8 +191,10 @@ h2{margin:0 0 8px;font-size:1.125rem;line-height:1.25}
 .bar{display:block;width:100%;height:12px}
 .bar rect{fill:var(--accent)}
 @media (max-width:600px){
-  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .tiles .card:first-child{grid-column:1/-1}
+  /* one line each, so a big amount never breaks */
+  .tiles{grid-template-columns:minmax(0,1fr);gap:8px}
+  .tiles .card{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .tiles dd{white-space:nowrap}
   .stats th,.stats td{padding:0 4px;font-size:.875rem}
   .stats .barcell{width:24%}
 }

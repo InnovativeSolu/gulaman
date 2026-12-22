@@ -176,6 +176,10 @@ test.describe("admin", () => {
     await page.goto("/analytics?year=2027&month=1");
     const plot = page.locator(".plot").first(), svg = plot.locator(".bars"), says = plot.locator(".says");
     await expect(page.locator(".plot")).toHaveCount(2);
+    const total = page.locator(".tiles dd").last();                                     // a big year stays on one line
+    await total.evaluate(e => { e.textContent = "₱12,345,678.00"; });
+    expect((await total.boundingBox())!.height).toBeLessThan(40);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await expect(plot.locator("g")).toHaveCount(31);
     await expect(plot.locator(".mark")).toHaveCount(2);
     const at = async (day: number) => { const b = (await svg.boundingBox())!; return [b.x + b.width * (day - .5) / 31, b.y + 100] as const; };
