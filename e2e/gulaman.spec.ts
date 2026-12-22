@@ -39,9 +39,9 @@ test.describe("admin", () => {
     await page.goto("/orders/new?date=2027-01-15");            await checkPage(page, info, "admin-new-form");
     await page.fill('[name="customer_name"]', "Test");
     await page.fill('[name="items"]', "x");
-    await page.fill('[name="contact"]', "call me maybe");
     await page.fill('[name="total"]', "-5");
-    await page.locator('[name="contact"]').evaluate(e => e.removeAttribute("pattern")); // test the SERVER rule
+    await page.locator('[name="contact"]').evaluate((e: HTMLInputElement) => {           // test the SERVER rule:
+      e.removeAttribute("pattern"); e.value = "call me maybe"; });                       // set past the typing filter
     await page.locator('form:has([name="items"])').evaluate((f: HTMLFormElement) => f.noValidate = true);
     await page.click('form:has([name="items"]) button[type="submit"]');
     await expect(page.locator("body")).toContainText(/contact number must be a phone number/i);
@@ -49,6 +49,17 @@ test.describe("admin", () => {
     await checkPage(page, info, "admin-form-errors");
     await page.goto("/orders/999999");
     expect((await page.request.get("/orders/999999")).status()).toBe(404);
+  });
+
+  test("contact number ignores letters while typing", async ({ page }) => {
+    await page.goto("/orders/new");
+    const contact = page.locator('[name="contact"]');
+    await contact.pressSequentially("hello +63 (9a17) 123-4567x");
+    await expect(contact).toHaveValue(" +63 (917) 123-4567");
+    await contact.fill("0917 4567");
+    await contact.evaluate((e: HTMLInputElement) => e.setSelectionRange(5, 5));
+    await contact.pressSequentially("1b23 ");                   // the cursor stays put when fixing the middle
+    await expect(contact).toHaveValue("0917 123 4567");
   });
 
   test("create, edit, delete an order", async ({ page }) => {

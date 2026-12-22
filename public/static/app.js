@@ -8,3 +8,13 @@ document.addEventListener("submit", function (e) {
   if (Date.now() - (e.target.sentAt || 0) < 10000) return e.preventDefault();
   e.target.sentAt = Date.now();
 });
+
+// Phone fields: drop anything that can't be in a phone number as it is typed or pasted.
+// Convenience only; the server checks it again.
+document.addEventListener("input", function (e) {
+  var f = e.target, bad = /[^0-9+() -]/g;
+  if (f.type !== "tel" || f.value.search(bad) < 0) return;
+  var cursor = f.value.slice(0, f.selectionStart).replace(bad, "").length;
+  f.value = f.value.replace(bad, "");
+  f.setSelectionRange(cursor, cursor);
+});
