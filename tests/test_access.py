@@ -27,6 +27,7 @@ ACCESS = {
     ("POST", "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/delete"): ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/status"): ("login", "ok",  "ok"),
+    ("GET",  "/analytics"):              ("login", "deny", "ok"),
     ("GET",  "/products"):               ("login", "deny", "ok"),
     ("POST", "/products"):               ("login", "deny", "ok"),
     ("POST", "/products/save"):          ("login", "deny", "ok"),
@@ -173,6 +174,7 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
         got[f"orders ?{k}"] = admin.get("/orders", query_string={k: value})
     for k in ("year", "month"):
         got[f"calendar ?{k}"] = admin.get("/calendar", query_string={k: value})
+        got[f"analytics ?{k}"] = admin.get("/analytics", query_string={k: value})
     got["products ?page"] = admin.get("/products", query_string={"page": value})
     got["new ?date"] = admin.get("/orders/new", query_string={"date": value})
     for k in ORDER:

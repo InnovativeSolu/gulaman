@@ -62,8 +62,9 @@ def test_missing_order_404(admin):
 
 # ---------- REVIEW.md #4, #5, #10 ----------
 
-@pytest.mark.parametrize("qs", ["month=13", "year=0", "year=10000"])
+@pytest.mark.parametrize("qs", ["month=13", "year=0", "year=10000", "year=1&month=1", "year=9998&month=12"])
 def test_calendar_bad_input(admin, qs):
+    assert admin.get(f"/analytics?{qs}").status_code == 200
     assert admin.get(f"/calendar?{qs}").status_code == 200
 
 
@@ -567,6 +568,64 @@ def test_odd_old_dates_are_shown_as_they_are(app, viewer):
     for url in ("/orders", "/orders/1"):
         html = viewer.get(url).get_data(as_text=True)
         assert "next week" in html and "noon" in html
+
+
+# ---------- analytics ----------
+
+def _stats(html):
+    """The page's tables as {heading: [[cell, ...], ...]}, bars left out."""
+    import re
+    out = {}
+    for s in re.findall(r'<section class="card stats">(.*?)</section>', html, re.S):
+        body = s.split("<tbody>")[1] if "<tbody>" in s else ""
+        out[re.search(r"<h2>(.*?)</h2>", s)[1]] = [
+            [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.S)
+             if "<svg" not in c] for r in re.findall(r"<tr.*?</tr>", body, re.S)]
+    return out
+
+
+def test_analytics_adds_up(app, admin):
+    add_product(admin, "Leche flan", "120")
+    dec = {"down_payment": "0", "delivery_fee": "75"}                      # the fee must not count as sales
+    _add(admin, **dec, order_date="2026-12-05", qty="3", price="0.10")
+    _add(admin, **dec, order_date="2026-12-05", product_id=["1", "2"], qty=["1", "9"], price=["300", "99.99"])
+    _add(admin, **{**dec, "down_payment": "100"}, order_date="2026-12-31", qty="1", price="1000")
+    _add(admin, **dec, order_date="2026-11-30", qty="50", price="1")
+    _add(admin, **dec, order_date="2027-12-05", qty="1", price="7")        # another year
+    _add(admin, **dec, order_date="2026-12-05", qty="99", price="1")       # cancelled below
+    admin.post("/orders/6/edit", data={**ORDER, **dec, "order_date": "2026-12-05", "qty": "99", "status": "cancelled"})
+    html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
+    t = _stats(html)
+    assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
+    assert t["Daily sales in December"] == [["12/05/2026", "2", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00"]]
+    months = {r[0]: r[1:] for r in t["Monthly sales in 2026"]}
+    assert len(months) == 12 and months["December"] == ["3", "₱2,200.21"]
+    assert months["November"] == ["1", "₱50.00"] and months["January"] == ["0", "₱0.00"]
+    assert "<dd>₱2,250.21</dd>" in html                                    # the year
+
+
+def test_analytics_empty_month_and_orders_from_before_products(app, admin):
+    html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
+    assert "No sales in December" in html and "No products ordered in December" in html
+    with app.connect() as con:
+        con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES "
+                    "('Old', '2026-12-05', 'x', 900, NULL), ('No price', '2026-12-06', 'x', NULL, 'pending')")
+    t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
+    assert t["Daily sales in December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
+
+
+def test_can_be_installed_on_a_phone(app):
+    """The manifest and every icon it names exist, at the size it says, without logging in."""
+    import json
+    import struct
+    c = app.app.test_client()
+    page = c.get("/login").get_data(as_text=True)
+    assert 'rel="manifest" href="/static/manifest.json"' in page
+    icons = [(i["src"], i["sizes"]) for i in json.loads(c.get("/static/manifest.json").data)["icons"]]
+    for src, size in [*icons, ("/static/icon-180.png", "180x180")]:
+        png = c.get(src).data
+        assert "{}x{}".format(*struct.unpack(">II", png[16:24])) == size
+    assert 'rel="apple-touch-icon" href="/static/icon-180.png"' in page
 
 
 def test_calendar_day_opens_that_day(app, admin):

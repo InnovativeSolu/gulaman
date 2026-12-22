@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Gulaman Orders</title>
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#25201c" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icon-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icon-180.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
@@ -16,6 +21,7 @@
     <a href="{{ url_for('calendar_view') }}">Calendar</a>
     <a href="{{ url_for('orders') }}">Orders</a>
     {% if session.get('role') == 'admin' %}<a href="{{ url_for('products') }}">Products</a>
+    <a href="{{ url_for('analytics') }}">Analytics</a>
     <a href="{{ url_for('order_new') }}">+ New</a>{% endif %}
     <span class="who">{{ session.get('user') }} ({{ session.get('role') }})</span>
     <form method="post" action="{{ url_for('logout') }}"><button class="linklike" type="submit">Logout</button></form>

@@ -17,7 +17,7 @@ test.describe("logged out", () => {
     await checkPage(page, info, "login-error");
   });
   test("pages redirect to login", async ({ page }) => {
-    for (const url of [JAN, "/orders", "/orders/1", "/orders/new", "/products"]) {
+    for (const url of [JAN, "/orders", "/orders/1", "/orders/new", "/products", "/analytics"]) {
       await page.goto(url);
       await expect(page, url).toHaveURL(/\/login/);
     }
@@ -48,6 +48,8 @@ test.describe("admin", () => {
     await expect(page.locator("body")).toContainText(/price of gulaman must be a number/i);
     await checkPage(page, info, "admin-form-errors");
     await page.goto("/products");                              await checkPage(page, info, "admin-products");
+    await page.goto("/analytics?year=2027&month=1");           await checkPage(page, info, "admin-analytics");
+    await page.goto("/analytics?year=2031&month=5");           await checkPage(page, info, "admin-analytics-empty");
     await page.goto("/orders/999999");
     expect((await page.request.get("/orders/999999")).status()).toBe(404);
   });
@@ -112,6 +114,25 @@ test.describe("admin", () => {
         if (!ids.size) html = "";
       }
     }
+  });
+
+  test("analytics: months, and a day opens its orders", async ({ page }) => {
+    await page.goto("/analytics?year=2027&month=2");
+    await page.getByRole("link", { name: "Previous month" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("January 2027");
+    await page.getByRole("link", { name: "01/08/2027" }).click();
+    await expect(page.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
+  });
+
+  test("the browser offers to install the app", async ({ page }) => {
+    await page.goto("/calendar");
+    const cdp = await page.context().newCDPSession(page);
+    const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
+    // Test windows are private ones, where nothing can be installed; that is the only allowed reason.
+    expect(installabilityErrors.map(e => e.errorId).filter(id => id !== "in-incognito")).toEqual([]);
+    const { errors, data } = await cdp.send("Page.getAppManifest");
+    expect(errors).toEqual([]);
+    expect(JSON.parse(data!).name).toBe("Gulaman Orders");
   });
 
   test("contact number keeps digits and spaces them while typing", async ({ page }) => {
@@ -188,10 +209,11 @@ test.describe("viewer", () => {
     await page.goto(JAN);                                      await checkPage(page, info, "viewer-calendar");
     await page.goto("/orders");                                await checkPage(page, info, "viewer-orders");
     await page.goto("/orders/1");                              await checkPage(page, info, "viewer-detail", { mask: MASK });
-    for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i])
+    for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i, /analytics/i])
       await expect(page.getByRole("link", { name: label }).or(page.getByRole("button", { name: label }))).toHaveCount(0);
     expect((await page.request.get("/orders/new")).status()).toBe(403);
     expect((await page.request.get("/products")).status()).toBe(403);
+    expect((await page.request.get("/analytics")).status()).toBe(403);
     expect((await page.request.post("/orders/1/delete")).status()).toBe(403);
   });
 

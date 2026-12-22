@@ -403,9 +403,8 @@ def form_order(old=None, old_lines=()):
 def home():
     return redirect(url_for("calendar_view"))
 
-@app.route("/calendar")
-@login_required
-def calendar_view():
+def asked_month():
+    """?year= &month= as (year, month, a day in the previous month, a day in the next). Junk is this month."""
     today = local_today()
     try:
         year = int(request.args.get("year", today.year))
@@ -414,6 +413,14 @@ def calendar_view():
         year, month = today.year, today.month
     if not (1 <= month <= 12 and 1 <= year <= 9998):
         year, month = today.year, today.month
+    prev = datetime.date(year, month, 1) - datetime.timedelta(days=1) if (year, month) != (1, 1) else today
+    nxt = (datetime.date(year, month, 28) + datetime.timedelta(days=10)).replace(day=1)
+    return year, month, prev, nxt
+
+@app.route("/calendar")
+@login_required
+def calendar_view():
+    year, month, prev, nxt = asked_month()
     weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
     prefix = f"{year:04d}-{month:02d}-"
     rows = db().execute(
@@ -424,11 +431,9 @@ def calendar_view():
         # order_date is validated ISO; skip anything malformed rather than break the calendar
         with contextlib.suppress(ValueError, TypeError):
             counts[int(r["order_date"][8:10])] = r["c"]
-    prev = datetime.date(year, month, 1) - datetime.timedelta(days=1)
-    nxt = (datetime.date(year, month, 28) + datetime.timedelta(days=10)).replace(day=1)
     return render_template("calendar.html", year=year, month=month,
                            month_name=calendar.month_name[month], weeks=weeks,
-                           counts=counts, prefix=prefix, today=today.isoformat(),
+                           counts=counts, prefix=prefix, today=local_today().isoformat(),
                            prev=prev, nxt=nxt)
 
 # ---------- orders ----------
@@ -691,6 +696,29 @@ def products_save():
         return products_page(errors, rows=typed)
     flash("Products saved.")
     return redirect(url_for("products", page=request.args.get("page")))
+
+# ---------- analytics ----------
+@app.route("/analytics")
+@login_required
+@admin_required
+def analytics():
+    """Sales = full product price (orders.total) by delivery date, without cancelled orders."""
+    year, month, prev, nxt = asked_month()
+    this_month = f"{year:04d}-{month:02d}-%"
+    sales = ("SELECT left(order_date, %s) AS period, COALESCE(SUM(total), 0) AS sales, count(*) AS orders FROM orders "
+             "WHERE order_date LIKE %s AND status IS DISTINCT FROM 'cancelled' GROUP BY 1 ORDER BY 1")
+    daily = db().execute(sales, (10, this_month)).fetchall()
+    found = {r["period"]: r for r in db().execute(sales, (7, f"{year:04d}-%")).fetchall()}
+    monthly = [{"month": m, "name": calendar.month_name[m],
+                **found.get(f"{year:04d}-{m:02d}", {"sales": Decimal(0), "orders": 0})} for m in range(1, 13)]
+    products = db().execute(
+        "SELECT p.name, SUM(i.qty) AS qty FROM order_items i JOIN orders o ON o.id = i.order_id "
+        "JOIN products p ON p.id = i.product_id "
+        "WHERE o.order_date LIKE %s AND o.status IS DISTINCT FROM 'cancelled' "
+        "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", (this_month,)).fetchall()
+    return render_template("analytics.html", year=year, month=month, month_name=calendar.month_name[month],
+                           prev=prev, nxt=nxt, daily=daily, monthly=monthly, products=products,
+                           month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly))
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)   # local dev only
