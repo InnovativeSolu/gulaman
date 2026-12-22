@@ -1,0 +1,38 @@
+// Shared page checks (sweng template). checkPage() = the "look at it" rule, mechanised.
+import { expect, type Page, type TestInfo } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+/** Screens for humans (and Claude) to actually look at: ~/sweng/reports/<project>/screens/ */
+const SCREENS = path.join(process.env.HOME ?? ".", "sweng", "reports",
+  path.basename(path.resolve(__dirname, "..")), "screens");
+
+export async function checkPage(page: Page, info: TestInfo, name: string,
+                                opts: { mask?: string[] } = {}) {
+  await page.waitForLoadState("networkidle");
+  // 1. no sideways scrolling (the classic phone-layout break)
+  const overflow = await page.evaluate(() =>
+    document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, `${name}: page scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
+  // 2. accessibility (WCAG 2.1 A/AA: contrast, labels, names, roles)
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const issues = axe.violations.map(v => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.length} element(s): ` +
+    v.nodes.slice(0, 3).map(n => n.target.join(" ")).join(", "));
+  expect(issues, `${name}: accessibility violations`).toEqual([]);
+  // 3. tap targets >= 44px on phone (buttons, links, inputs that are visible)
+  if ((page.viewportSize()?.width ?? 1000) < 500) {
+    const small = await page.evaluate(() => [...document.querySelectorAll("a, button, input, select, textarea")]
+      .filter(e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+        return r.width > 0 && s.visibility !== "hidden" && (e as HTMLInputElement).type !== "hidden" &&
+               r.height < 44 && !(e.tagName === "A" && e.closest("p, td, dd, li")); })
+      .map(e => `${e.tagName.toLowerCase()}${e.id ? "#" + e.id : ""} "${(e.textContent || (e as HTMLInputElement).name || "").trim().slice(0, 20)}" ${Math.round(e.getBoundingClientRect().height)}px`));
+    expect(small, `${name}: tap targets under 44px`).toEqual([]);
+  }
+  // 4. a screenshot to look at, and 5. comparison with the approved baseline
+  const mask = (opts.mask ?? []).map(s => page.locator(s));
+  const dir = path.join(SCREENS, info.project.name);
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true, mask });
+  await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true, mask });
+}

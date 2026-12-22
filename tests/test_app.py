@@ -256,6 +256,14 @@ def test_new_order_prefills_date(admin):
     assert admin.get("/orders/new?date=junk").status_code == 200
 
 
+def test_new_order_prefill_leaves_other_fields_empty(admin):
+    """Prefilling only the date must not leak Python objects into other fields
+    (a dict without 'items' made Jinja show the dict.items method in Order details)."""
+    html = admin.get("/orders/new?date=2026-01-05").data.decode()
+    assert "built-in method" not in html and "object at 0x" not in html
+    assert '<textarea name="items" rows="3" required></textarea>' in html
+
+
 def test_detail_keeps_line_breaks_escaped(app, admin):
     _add(admin, items="1 gallon\n<b>2 cups</b>")
     r = admin.get(f"/orders/{rows(app)[0]['id']}")

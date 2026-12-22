@@ -381,7 +381,10 @@ def order_new():
         pre = datetime.date.fromisoformat(pre).isoformat()
     except ValueError:
         pre = ""
-    return render_template("order_form.html", o={"order_date": pre} if pre else None,
+    # Every form field present (empty): a dict missing "items" makes Jinja fall back to dict.items.
+    blank = dict.fromkeys(("customer_name", "contact", "order_time", "items", "total",
+                           "delivery_fee", "down_payment", "note"), "") | {"status": "pending"}
+    return render_template("order_form.html", o=blank | {"order_date": pre} if pre else None,
                            statuses=STATUSES, new=True)
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])

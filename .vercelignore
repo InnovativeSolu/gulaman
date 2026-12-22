@@ -9,3 +9,5 @@ backup.py
 requirements-dev.txt
 .env
 .env.*
+e2e
+check.sh
