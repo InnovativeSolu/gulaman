@@ -2,7 +2,7 @@
 {% from "_pager.html" import pager %}
 {% block content %}
 <div class="pagehead">
-  <h1>Orders{% if day %} &mdash; {{ day }}{% endif %}</h1>
+  <h1>Orders{% if day %} &mdash; {{ day|mdy }}{% endif %}</h1>
   {% if session.get('role') == 'admin' %}
   <a class="btn primary" href="{{ url_for('order_new', date=day or None) }}">+ New order{% if day %} this day{% endif %}</a>
   {% endif %}
@@ -38,8 +38,8 @@
   <tbody>
   {% for o in orders %}
     <tr data-order>
-      <td data-label="Date">{{ o['order_date'] }}</td>
-      <td data-label="Time">{{ o['order_time'] or '—' }}</td>
+      <td data-label="Date">{{ o['order_date']|mdy }}</td>
+      <td data-label="Time">{{ o['order_time']|ampm or '—' }}</td>
       <td data-label="Customer"><a href="{{ url_for('order_edit' if session.get('role') == 'admin' else 'order_detail', oid=o['id']) }}">{{ o['customer_name'] }}</a></td>
       <td data-label="Order">{{ o['items'][:40] }}{{ '…' if o['items']|length > 40 }}</td>
       <td data-label="Total" class="num">{{ balance(o)|peso }}</td>
@@ -55,6 +55,6 @@
   <div class="modal-body"></div>
 </dialog>
 {% else %}
-<p class="empty-state">{% if day and filters|length == 2 %}No orders on {{ day }}.{% elif filters %}No orders match. <a href="{{ url_for('orders') }}">Show every order</a>{% else %}No orders yet.{% endif %}</p>
+<p class="empty-state">{% if day and filters|length == 2 %}No orders on {{ day|mdy }}.{% elif filters %}No orders match. <a href="{{ url_for('orders') }}">Show every order</a>{% else %}No orders yet.{% endif %}</p>
 {% endif %}
 {% endblock %}

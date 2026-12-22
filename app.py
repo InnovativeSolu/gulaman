@@ -263,10 +263,22 @@ def logout():
 # ---------- helpers ----------
 def peso(v):
     try:
-        return f"₱{float(v or 0):,.2f}"
+        return f"₱{v or 0:,.2f}"
     except (TypeError, ValueError):
         return "₱0.00"
 app.jinja_env.filters["peso"] = peso
+
+# Stored as ISO text, shown as 12/22/2026 and 5:00 PM. Old or odd values are shown as they are.
+def _shown(parse, fmt):
+    def show(v):
+        try:
+            return parse(v).strftime(fmt) if v else ""
+        except (TypeError, ValueError):
+            return v
+    return show
+mdy = app.jinja_env.filters["mdy"] = _shown(datetime.date.fromisoformat, "%m/%d/%Y")
+app.jinja_env.filters["ampm"] = _shown(datetime.time.fromisoformat, "%-I:%M %p")
+app.jinja_env.filters["stamp"] = _shown(datetime.datetime.fromisoformat, "%m/%d/%Y %-I:%M %p")
 
 def order_balance(o):
     return (o["total"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
@@ -346,15 +358,15 @@ def form_order(old=None, old_lines=()):
         try:
             day = datetime.date.fromisoformat(d["order_date"])
             if not (this_year - 5 <= day.year <= this_year + 2):
-                errors.append(f"Date {d['order_date']} looks wrong — check the year.")
+                errors.append(f"Date {mdy(day.isoformat())} looks wrong — check the year.")
             d["order_date"] = day.isoformat()
         except ValueError:
-            errors.append("Date must be a real date (YYYY-MM-DD).")
+            errors.append("Date must be a real date (mm/dd/yyyy).")
     if d["order_time"]:
         try:
             d["order_time"] = datetime.time.fromisoformat(d["order_time"]).strftime("%H:%M")
         except ValueError:
-            errors.append("Delivery time must look like 14:30.")
+            errors.append("Delivery time must look like 5:00 PM.")
     if d["status"] not in STATUSES:
         errors.append("Pick a status from the list.")
 

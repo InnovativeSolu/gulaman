@@ -2,7 +2,7 @@
 {% block content %}
 <div class="card">
   <h1>{{ o['customer_name'] }}</h1>
-  <p class="muted">{{ o['order_date'] }} {{ o['order_time'] }} &middot;
+  <p class="muted">{{ o['order_date']|mdy }} {{ o['order_time']|ampm }} &middot;
      <span class="pill {{ o['status'] }}">{{ o['status'] }}</span></p>
   <dl>
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
@@ -15,7 +15,7 @@
     <dt>Down payment</dt><dd>{{ o['down_payment']|peso }}</dd>
     <dt>Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>
     <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>
-    <dt>Created</dt><dd class="muted">{{ o['created_at'] }}</dd>
+    <dt>Created</dt><dd class="muted">{{ o['created_at']|stamp }}</dd>
   </dl>
   {% if session.get('role') == 'admin' %}
   <div class="actions">

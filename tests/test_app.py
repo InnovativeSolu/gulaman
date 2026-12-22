@@ -532,6 +532,30 @@ def test_page_links_cannot_be_steered_by_extra_words_in_the_address(app, admin):
     assert 'href="/orders?page=2"' in html
 
 
+def test_dates_and_times_are_shown_the_local_way(app, admin, viewer):
+    _add(admin, order_date="2026-12-05", order_time="17:00")
+    _add(admin, order_date="2026-12-05", order_time="00:30")
+    with app.connect() as con:
+        con.execute("UPDATE orders SET created_at = '2026-12-01T09:05'")
+    day = admin.get("/orders?from=2026-12-05&to=2026-12-05").get_data(as_text=True)
+    assert "Orders &mdash; 12/05/2026" in day and "5:00 PM" in day and "12:30 AM" in day
+    page = viewer.get("/orders/1").get_data(as_text=True)
+    assert "12/05/2026 5:00 PM" in page and "12/01/2026 9:05 AM" in page
+    assert "2026-12-05" not in page and "17:00" not in page
+    assert "No orders on 12/06/2026" in admin.get("/orders?from=2026-12-06&to=2026-12-06").get_data(as_text=True)
+    r = admin.post("/orders/new", data={**ORDER, "order_date": "2323-12-31"})
+    assert "Date 12/31/2323 looks wrong" in r.get_data(as_text=True)
+
+
+def test_odd_old_dates_are_shown_as_they_are(app, viewer):
+    with app.connect() as con:
+        con.execute("INSERT INTO orders (customer_name, order_date, order_time, items, created_at) "
+                    "VALUES ('Old', 'next week', 'noon', 'x', NULL)")
+    for url in ("/orders", "/orders/1"):
+        html = viewer.get(url).get_data(as_text=True)
+        assert "next week" in html and "noon" in html
+
+
 def test_calendar_day_opens_that_day(app, admin):
     _add(admin, customer_name="Ana", order_date="2026-12-10")
     _add(admin, customer_name="Ben", order_date="2026-12-11")
