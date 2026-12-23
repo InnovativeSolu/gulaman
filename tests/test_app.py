@@ -511,7 +511,7 @@ def test_errors_are_normal_pages(app, admin, viewer, monkeypatch):
                                (admin, "/logout", 405, "Something is wrong"), (out, "/nope", 404, "Not found")]:
         r = c.get(url)
         html = r.get_data(as_text=True)
-        assert r.status_code == code and text in html and "Gulaman Orders</a>" in html, url
+        assert r.status_code == code and text in html and 'alt="Gulaman Express"></a>' in html, url
         assert ("Logout" in html) == (c is not out) and 'class="card' not in html      # app.js: a card is an order
         assert r.headers["Cache-Control"] == "no-store"
     assert "Allow" in admin.get("/logout").headers
@@ -1060,6 +1060,28 @@ def test_security_headers(admin):
     h = admin.get("/orders").headers
     assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
     assert h["X-Frame-Options"] == "DENY" and h["X-Content-Type-Options"] == "nosniff"
+
+
+def test_menu_marks_the_page_that_is_open(app, admin, viewer):
+    _add(admin)
+    oid = rows(app)[0]["id"]
+    for url, word in (("/calendar", "Calendar"), ("/orders", "Orders"), (f"/orders/{oid}", "Orders"), (f"/orders/{oid}/edit", "Orders"),
+                      ("/orders/new", "Orders"), ("/products", "Products"), ("/analytics", "Analytics"), ("/accounts", "Accounts"),
+                      ("/activity", "Activity")):
+        assert re.findall(r'aria-current="page">(\w+)</a>', admin.get(url).text) == [word], url
+    assert re.findall(r'aria-current="page">(\w+)</a>', viewer.get("/orders").text) == ["Orders"]
+
+
+def test_every_question_says_what_yes_does(app, admin, viewer):
+    """The question box shows data-confirm, data-more and names its button after data-yes."""
+    _add(admin)
+    admin.post("/accounts", data={"username": "ana", "password": "long-enough-1", "role": "viewer"})
+    detail = f"/orders/{rows(app)[0]['id']}"
+    for who, url, yes in ((admin, detail, "Delete"), (viewer, detail, "Mark as confirmed"), (admin, "/products", "Delete"), (admin, "/accounts", "Turn off")):
+        forms = re.findall(r"<form[^>]*data-confirm=[^>]*>", who.get(url).text)
+        assert forms, url
+        for f in forms:
+            assert f'data-yes="{yes}"' in f and re.search(r'data-confirm="[^"]+\?"', f) and re.search(r'data-more="[^"]+\."', f), f
 
 
 def test_detail_has_no_inline_js(app, admin):

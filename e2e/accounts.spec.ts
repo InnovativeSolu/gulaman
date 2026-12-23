@@ -1,6 +1,6 @@
 // Accounts and the activity log. The accounts are made in gulaman.setup.ts; what changes here is put back.
 import { test, expect } from "@playwright/test";
-import { AUTH, checkPage } from "./helpers";
+import { answer, AUTH, checkPage } from "./helpers";
 
 const ANA = "ana.cruz", PW = `e2e-${ANA}-pass`;
 test.use({ storageState: AUTH.admin });
@@ -27,12 +27,12 @@ test("a person logs in with their own account; turning it off or a new password 
   await expect(ana.getByRole("link", { name: "Accounts" })).toHaveCount(0);
 
   await page.goto("/accounts");
-  page.once("dialog", d => d.dismiss());
   await card.getByRole("button", { name: "Turn off" }).click();
+  await answer(page, false);
   await ana.goto("/orders");
   await expect(ana).toHaveURL(/orders/);                                            // "no" changed nothing
-  page.once("dialog", d => d.accept());
   await card.getByRole("button", { name: "Turn off" }).click();
+  await answer(page, true);
   await expect(card).toContainText("Turned off");
   await ana.goto("/orders");
   await expect(ana).toHaveURL(/login/);
@@ -82,7 +82,7 @@ test("activity: says who changed what, and an order opens in the modal", async (
   await modal.getByRole("link", { name: "See all changes to this order" }).click();
   await expect(page.locator(".activity > li")).toHaveCount(2);
   await page.locator(".activity a").first().click();
-  page.once("dialog", d => d.accept());
   await modal.getByRole("button", { name: "Delete" }).click();
+  await answer(page, true);
   await expect(first).toContainText("admin deleted order");
 });

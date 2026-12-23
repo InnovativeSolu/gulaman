@@ -1,7 +1,7 @@
 // Runs once before the page checks: log in as each role (saved sessions) and create sample
 // orders through the real form. Orders are in January 2027 so calendar screenshots are stable.
 import { test as setup, expect } from "@playwright/test";
-import { AUTH, login } from "./helpers";
+import { answer, AUTH, login } from "./helpers";
 
 setup("log in and seed orders", async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
@@ -56,8 +56,8 @@ setup("log in and seed orders", async ({ browser }) => {
     await admin.getByRole("button", { name: "Create account" }).click();
     await expect(admin.locator("body")).toContainText(`Account ${name} created.`);
   }
-  admin.once("dialog", d => d.accept());
   await admin.getByRole("region", { name: "ben" }).getByRole("button", { name: "Turn off" }).click();
+  await answer(admin, true);
   await expect(admin.locator("body")).toContainText("Account ben is turned off.");
   const viewer = await (await browser.newContext()).newPage();
   await login(viewer, "viewer");

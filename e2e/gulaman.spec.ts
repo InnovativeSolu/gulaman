@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
 import { test, expect } from "@playwright/test";
-import { AUTH, login, checkPage, fillOrder, orderPage } from "./helpers";
+import { answer, AUTH, login, checkPage, fillOrder, orderPage } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -286,7 +286,7 @@ test.describe("admin", () => {
     expect(installabilityErrors.map(e => e.errorId).filter(id => id !== "in-incognito")).toEqual([]);
     const { errors, data } = await cdp.send("Page.getAppManifest");
     expect(errors).toEqual([]);
-    expect(JSON.parse(data!).name).toBe("Gulaman Orders");
+    expect(JSON.parse(data!).name).toBe("Gulaman Express");
   });
 
   test("contact number keeps digits and spaces them while typing", async ({ page }) => {
@@ -337,8 +337,8 @@ test.describe("admin", () => {
     await page.goto(await orderPage(page, name));
     await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
     await expect(page.locator("dd.bal")).toHaveText("₱1,050.30");              // the server's own sum
-    page.once("dialog", d => d.accept());
     await page.getByRole("button", { name: /delete/i }).click();
+    await answer(page, true);
     await expect(page.locator("body")).toContainText("Order deleted.");
   });
 
@@ -353,8 +353,8 @@ test.describe("admin", () => {
     await page.fill('[name="qty"]', "2");
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("body")).toContainText("₱200.00");
-    page.once("dialog", d => d.accept());                      // the delete confirmation
     await page.getByRole("button", { name: /delete/i }).click();
+    await answer(page, true);
     await expect(page.locator("main > .flash")).toContainText("Order deleted.");
     await page.goto(`/orders?q=${encodeURIComponent(name)}`);
     await expect(page.locator("[data-order]")).toHaveCount(0);

@@ -21,6 +21,16 @@ export async function login(page: Page, who: "admin" | "viewer") {
   await expect(page).toHaveURL(/calendar/);
 }
 
+/** Answers the app's own question box and returns what it asked. */
+export async function answer(page: Page, yes: boolean) {
+  const box = page.getByRole("alertdialog");
+  await expect(box).toBeVisible();
+  const title = await box.locator("h2").innerText(), text = title + " " + await box.locator("p").textContent();
+  await box.getByRole("button").nth(yes ? 0 : 1).click();
+  await expect(box.filter({ hasText: title })).toBeHidden();      // another question may follow at once
+  return text;
+}
+
 /** The parts of the order form that every order needs. */
 export async function fillOrder(page: Page | Locator, name: string, price: string) {
   await page.locator('[name="customer_name"]').fill(name);

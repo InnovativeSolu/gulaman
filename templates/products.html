@@ -23,7 +23,7 @@
   <button type="submit">Save changes</button>
 </form>
 {# Outside the form above: a form can't hold another one, and Enter in a price box must save, not delete. #}
-{% for p in products %}<form method="post" id="delete-{{ p['id'] }}" class="other" action="{{ url_for('product_delete', pid=p['id']) }}" data-confirm="Delete {{ p['name'] }}? It can't be ordered any more. Orders that have it keep it, and you can restore it later."></form>
+{% for p in products %}<form method="post" id="delete-{{ p['id'] }}" class="other" action="{{ url_for('product_delete', pid=p['id']) }}" data-confirm="Delete {{ p['name'] }}?" data-more="It can't be ordered any more. Orders that have it keep it, and you can restore it later." data-yes="Delete"></form>
 {% endfor %}
 {{ pager('products', page, last) }}
 {% else %}

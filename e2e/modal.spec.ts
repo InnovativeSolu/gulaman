@@ -1,7 +1,7 @@
 // The order modal on the orders list, and the list itself. Orders made here are deleted again
 // (other specs compare screenshots).
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { AUTH, checkPage, fillOrder } from "./helpers";
+import { answer, AUTH, checkPage, fillOrder } from "./helpers";
 
 const NAME = "Modal check";
 const MASK = [".modal-body dd.muted"];              // when it was made
@@ -90,48 +90,47 @@ test.describe("admin", () => {
 
   test("asks before closing with unsaved changes, and Back closes only the modal", async ({ page }) => {
     await create(page);
-    const asked: string[] = [];
-    let answer = false;
-    page.on("dialog", d => { asked.push(d.message()); void (answer ? d.accept() : d.dismiss()); });
+    const question = page.getByRole("alertdialog");
     const note = modal(page).locator('[name="note"]');
     const ways = { X: () => modal(page).getByRole("button", { name: "Close" }).click(),
                    Escape: () => page.keyboard.press("Escape"),
                    Back: () => page.evaluate(() => history.back()) };
     for (const [name, close] of Object.entries(ways)) {
-      asked.length = 0;
       await openEdit(page);
       await close();                                                            // nothing typed: no question
       await expect(modal(page), name).toBeHidden();
-      expect(asked, name).toEqual([]);
+      await expect(question, name).toBeHidden();
       await openEdit(page);
       await note.fill("typed");
-      answer = false;
       await close();
-      await expect.poll(() => asked.length, name).toBe(1);
+      expect(await answer(page, false), name).toContain("Close without saving?");
+      await expect(modal(page), name).toBeVisible();
+      await close();                                                            // Escape and Back on the question itself: no
+      await expect(question, name).toBeVisible();
+      await (name === "X" ? page.keyboard.press("Escape") : close());
+      await expect(question, name).toBeHidden();
       await expect(modal(page), name).toBeVisible();
       await expect(note, name).toHaveValue("typed");
-      answer = true;
       await close();
+      await answer(page, true);
       await expect(modal(page), name).toBeHidden();
       await expect(page, name).toHaveURL(new RegExp("/orders\\?q="));
     }
     await openEdit(page);                                                      // Cancel asks too, then shows the details
     await note.fill("typed");
-    asked.length = 0; answer = false;
     await modal(page).getByRole("link", { name: "Cancel" }).click();
+    await answer(page, false);
     await expect(note).toHaveValue("typed");
-    answer = true;
     await modal(page).getByRole("link", { name: "Cancel" }).click();
+    await answer(page, true);
     await expect(modal(page).getByRole("link", { name: "Edit" })).toBeVisible();
-    expect(asked).toHaveLength(2);
     await ways.X();
     await openEdit(page);                                                      // typed text shown again after a mistake
     await modal(page).locator('[name="down_payment"]').fill("5000");
     await save(page).click();
     await expect(modal(page).locator(".flash")).toBeVisible();
-    asked.length = 0; answer = false;
     await ways.X();
-    await expect.poll(() => asked.length).toBe(1);
+    await answer(page, false);
     await modal(page).locator('[name="down_payment"]').fill("5");
     await save(page).click();
     await expect(page.locator("main > .flash")).toContainText("Order updated.");
@@ -151,16 +150,22 @@ test.describe("admin", () => {
   });
 
   test("Products: asks before one form loses what is typed in the other", async ({ page }) => {
-    const asked: string[] = [];
-    page.on("dialog", d => { asked.push(d.message()); void d.dismiss(); });
     await page.goto("/products");
     const price = page.getByRole("group", { name: "Gulaman" }).getByLabel("Price");
     await price.fill("77");
     await page.getByLabel("New product").fill("Leche flan");                     // taken, so nothing is ever added
     await page.locator("form.card.product").getByLabel("Price").fill("5");
     await page.getByRole("button", { name: "Add product" }).click();
+    expect(await answer(page, false)).toContain("not saved yet");
     await page.getByRole("button", { name: "Save changes" }).click();
-    expect(asked).toEqual([expect.stringContaining("not saved yet"), expect.stringContaining("not added yet")]);
+    expect(await answer(page, false)).toContain("not added yet");
+    const id = "Delete Leche flan";                                             // three questions in a row, "no" at the last one
+    await page.getByRole("button", { name: id }).click();
+    expect(await answer(page, true)).toContain("Go on without saving?");
+    expect(await answer(page, true)).toContain("Go on without adding it?");
+    expect(await answer(page, false)).toContain("Delete Leche flan?");
+    await page.getByRole("button", { name: id }).click();                        // and asked again from the start
+    expect(await answer(page, false)).toContain("Go on without saving?");
     await expect(price).toHaveValue("77");
     await page.getByLabel("New product").fill("");
     await page.locator("form.card.product").getByLabel("Price").fill("");
@@ -168,11 +173,10 @@ test.describe("admin", () => {
     await page.evaluate(() => { document.querySelector<HTMLFormElement>("form.products")!.noValidate = true; });
     await page.getByRole("button", { name: "Save changes" }).click();            // refused by the server, shown again
     await expect(page.locator("main > .flash")).toBeVisible();
-    asked.length = 0;
     await page.getByLabel("New product").fill("Leche flan");
     await page.locator("form.card.product").getByLabel("Price").fill("5");
     await page.getByRole("button", { name: "Add product" }).click();
-    expect(asked).toHaveLength(1);
+    await answer(page, false);
     await page.goto("/products");
     await expect(price).toHaveValue("300.00");
   });
@@ -214,8 +218,8 @@ test.describe("admin", () => {
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("this order no longer exists");
     await expect(modal(page).locator('[name="qty"]')).toHaveValue("7");
-    page.once("dialog", d => d.accept());                                      // yes, close without saving
     await modal(page).getByRole("button", { name: "Close" }).click();
+    await answer(page, true);
     await row(page).locator("td").nth(3).click();                               // the list is still the old one
     await expect(modal(page)).toContainText("This order is deleted.");
     await page.route("**/orders/*", route => route.fulfill({ status: 404, body: "<main>gone</main>", contentType: "text/html" }));
@@ -238,11 +242,11 @@ test.describe("admin", () => {
   test("delete from the modal asks first, and an admin can restore it", async ({ page }, info) => {
     await create(page);
     await openByRow(page);
-    page.once("dialog", d => d.dismiss());
     await modal(page).getByRole("button", { name: "Delete" }).click();
+    await answer(page, false);
     await expect(modal(page)).toBeVisible();
-    page.once("dialog", d => d.accept());
     await modal(page).getByRole("button", { name: "Delete" }).click();
+    await answer(page, true);
     await expect(page.locator("main > .flash")).toContainText("Order deleted.");
     await expect(row(page)).toHaveCount(0);
     await page.locator(".filterbox > summary").click();
@@ -259,7 +263,7 @@ test.describe("admin", () => {
 
   test("new order from the calendar, in the same modal", async ({ page }, info) => {
     await page.goto("/calendar?day=2027-02-13");
-    const add = page.getByRole("link", { name: "+ New order" }), asked: string[] = [];
+    const add = page.getByRole("link", { name: "+ New order" });
     await add.click();
     await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("New order");
     await expect(modal(page).locator('[name="order_date"]')).toHaveValue("2027-02-13");           // the day tapped
@@ -268,9 +272,8 @@ test.describe("admin", () => {
     await expect(modal(page)).toBeHidden();
     await add.click();
     await fillOrder(modal(page), NAME, "100");
-    page.once("dialog", d => { asked.push(d.message()); void d.dismiss(); });
     await page.keyboard.press("Escape");
-    await expect.poll(() => asked).toHaveLength(1);
+    await answer(page, false);
     await modal(page).locator('[name="down_payment"]').fill("5000");
     await modal(page).getByRole("button", { name: "Add order" }).click();                          // a mistake stays in the modal
     await expect(modal(page).locator(".flash")).toContainText("Down payment is more than");
@@ -315,22 +318,23 @@ test.describe("admin", () => {
     await expect(qty(0)).toBeFocused();
   });
 
-  test("delete and restore a product", async ({ page }) => {
+  test("delete and restore a product", async ({ page }, info) => {
     const name = "Sago (summer only)", box = page.getByRole("group", { name });
     await page.goto("/products");
     await box.getByLabel("Price").fill("80");
     await box.getByLabel("Price").press("Enter");                                  // Enter saves; it must never delete
     await expect(page.locator("main > .flash")).toContainText("Products saved.");
-    const asked: string[] = [];
-    page.on("dialog", d => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
     await box.getByRole("button", { name: `Delete ${name}` }).click();
+    await checkPage(page, info, "admin-question", { fullPage: false });
+    expect(await answer(page, false)).toContain(`Delete ${name}?`);
     await expect(box).toBeVisible();
-    await box.getByRole("button", { name: `Delete ${name}` }).click();
+    await box.getByRole("button", { name: `Delete ${name}` }).dblclick();          // a double tap must not say yes
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await answer(page, true);
     await expect(page.locator("main > .flash")).toContainText(`${name} deleted.`);
     await expect(box).toHaveCount(0);
     await page.getByRole("button", { name: `Restore ${name}` }).click();
     await expect(box.getByLabel("Price")).toHaveValue("80.00");
-    expect(asked).toEqual(Array(2).fill(expect.stringContaining(`Delete ${name}?`)));
   });
 
   test("double-clicking Save in the modal saves once", async ({ page }) => {
@@ -526,16 +530,16 @@ test.describe("viewer", () => {
     const row = page.locator("[data-order]"), id = (await row.locator("a").getAttribute("href"))!.match(/\d+/)![0];
     try {
       await row.locator("td").nth(3).click();
-      page.once("dialog", d => d.dismiss());                                       // "no" changes nothing
       await modal(page).getByRole("button", { name: "Mark as confirmed" }).click();
+      await answer(page, false);
       await expect(modal(page)).toContainText(/pending/i);
-      page.once("dialog", d => d.accept());
       await modal(page).getByRole("button", { name: "Mark as confirmed" }).click();
+      await answer(page, true);
       await expect(page.locator("main > .flash")).toContainText("Order marked as confirmed.");
       await expect(row).toContainText(/confirmed/i);
       await page.goto(`/orders/${id}`);                                            // and on the order's own page
-      page.once("dialog", d => d.accept());
       await page.getByRole("button", { name: "Mark as delivered" }).click();
+      await answer(page, true);
       await expect(page.locator("main > .flash")).toContainText("Order marked as delivered.");
       await expect(page.getByRole("button", { name: /mark as/i })).toHaveCount(0);
     } finally {
@@ -555,8 +559,8 @@ test.describe("viewer", () => {
       await page.locator("[data-order] td").nth(3).click();
       await expect(modal(page).getByRole("button", { name: "Mark as confirmed" })).toBeVisible();
       await admin.request.post(`/orders/${id}/status`, { form: { to: "confirmed" } });
-      page.once("dialog", d => d.accept());
       await modal(page).getByRole("button", { name: "Mark as confirmed" }).click();
+      await answer(page, true);
       await expect(modal(page)).toContainText("Not changed: this order is already confirmed.");
       await expect(modal(page).getByRole("button", { name: "Mark as delivered" })).toBeVisible();
     } finally {

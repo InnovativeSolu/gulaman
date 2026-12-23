@@ -1,8 +1,9 @@
 // Form submits: ask first if marked data-confirm, and send only once (kept out of HTML for the CSP).
 document.addEventListener("submit", function (e) {
   if (e.target.sending) return e.preventDefault();
-  var msg = e.target.getAttribute("data-confirm");
-  if (msg && !window.confirm(msg)) return e.preventDefault();
+  var form = e.target, d = form.dataset;
+  if (d.confirm && !sure(e, d.confirm, d.more, d.yes)) return;
+  form.said = [];                          // asked and answered: the next time it asks again
   if (sentByScript(e.target)) return;      // send() below keeps the lock until there is an answer
   // A second tap while the first is still sending would do it twice.
   // The lock expires by itself, so a failed send can be retried.
@@ -10,6 +11,55 @@ document.addEventListener("submit", function (e) {
   if (Date.now() - (e.target.sentAt || 0) < 10000) return e.preventDefault();
   e.target.sentAt = Date.now();
 });
+
+// A question in the app's own look. then(true) = yes, then(false) = Cancel or Escape.
+var ownBox = !!window.HTMLDialogElement && !!HTMLFormElement.prototype.requestSubmit;
+function ask(question, more, yes, then, no) {
+  if (!ownBox) return then(window.confirm(question + " " + (more || "")));      // old browsers: their own box
+  var box = document.getElementById("ask");
+  if (box && box.open) return;
+  if (box) box.remove();
+  box = document.createElement("dialog");
+  box.id = "ask";
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-labelledby", "ask-title");
+  box.setAttribute("aria-describedby", "ask-more");
+  function add(tag, text, to) {
+    var e = document.createElement(tag);
+    e.textContent = text;
+    to.append(e);
+    return e;
+  }
+  add("h2", question, box).id = "ask-title";
+  add("p", more || "", box).id = "ask-more";
+  var row = add("div", "", box), go = add("button", yes, row), stay = add("button", no || "Cancel", row);
+  row.className = "actions";
+  go.type = stay.type = "button";
+  stay.className = "btn";
+  stay.autofocus = true;
+  // The second tap of a double tap must not land on "yes".
+  go.disabled = true;
+  setTimeout(function () { go.disabled = false; }, 400);
+  go.addEventListener("click", function () { box.close("yes"); });
+  stay.addEventListener("click", function () { box.close(); });
+  box.addEventListener("close", function () { then(box.returnValue === "yes"); });
+  document.body.append(box);
+  box.showModal();
+}
+// For a submit: true if the question was already answered with yes. Otherwise stops it, asks, and on yes sends it again.
+function sure(e, question, more, yes) {
+  var form = e.target, button = e.submitter;
+  form.said = form.said || [];
+  if (form.said.includes(question)) return true;
+  if (!ownBox && window.confirm(question + " " + (more || ""))) return true;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (ownBox) ask(question, more, yes, function (ok) {
+    if (ok) form.said.push(question); else form.said = [];
+    if (ok && form.isConnected) form.requestSubmit(button);
+  });
+  return false;
+}
 
 // The order form and everything in the order modal are sent by script, so nothing typed is lost when it fails.
 function sentByScript(form) {
@@ -73,20 +123,20 @@ function contents(form) { return new URLSearchParams(new FormData(form)).toStrin
 (function () {
   var add = document.querySelector("form.product"), list = document.querySelector("form.products");
   if (!add) return;
-  function watch(form, other, question) {
+  function watch(form, other, question, more, yes) {
     var before = contents(other);
     form.addEventListener("submit", function (e) {
       var changed = "unsaved" in other.dataset || contents(other) !== before;
-      if (changed && !window.confirm(question)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (changed) sure(e, question, more, yes);
     });
   }
   document.querySelectorAll("form.other").forEach(function (form) {                // Delete and Restore
-    if (list) watch(form, list, "Your product changes on this page are not saved yet. Go on and lose them?");
-    watch(form, add, "The new product above is not added yet. Go on and lose it?");
+    if (list) watch(form, list, "Go on without saving?", "Your product changes on this page are not saved yet. They will be lost.", "Lose changes");
+    watch(form, add, "Go on without adding it?", "The new product above is not added yet. What you typed will be lost.", "Lose it");
   });
   if (!list) return;
-  watch(add, list, "Your product changes below are not saved yet. Add the new product and lose them?");
-  watch(list, add, "The new product above is not added yet. Save the changes and lose it?");
+  watch(add, list, "Add the new product without saving the rest?", "Your product changes below are not saved yet. They will be lost.", "Add and lose changes");
+  watch(list, add, "Save without adding the new product?", "The new product above is not added yet. What you typed will be lost.", "Save and lose it");
 })();
 
 // Phone fields: keep digits only and space them as 0917 434 9999 while typing or pasting (+63 becomes 0).
@@ -368,19 +418,32 @@ document.querySelectorAll(".plot").forEach(function (plot) {
       if (afterBack) return afterBack();
       if (modal.open) reveal();                // another order was opened meanwhile
     } else if (modal.open && !atModal()) {
-      if (mayClose()) modal.close(); else reveal();
+      var asked = document.getElementById("ask");
+      if (asked && asked.open) { asked.close(); return reveal(); }      // Back while a question is open: no
+      if (typed()) reveal();                   // stay here while asking
+      close();
     }
   });
   modal.addEventListener("close", function () { if (!modal.open) stepBack(); });
   if (atModal()) stepBack();                   // the page was reloaded with the modal open
   // Ask before throwing away what was typed. Not while saving: then it is on its way.
   var before = null;
-  function mayClose() {
+  function typed() {
     var form = body.querySelector("form.order");
-    return !form || form.sending || contents(form) === before || window.confirm("Close without saving your changes?");
+    return !!form && !form.sending && contents(form) !== before;
   }
-  modal.addEventListener("cancel", function (e) {                            // Escape
-    if (e.target === modal && !mayClose()) e.preventDefault();
+  function leave(then) {                       // runs then() unless they choose to stay
+    if (!typed()) return then();
+    ask("Close without saving?", "What you typed in this order will be lost.", "Close without saving",
+        function (ok) { if (ok) then(); }, "Keep editing");
+  }
+  function close() { leave(function () { modal.close(); }); }
+  // Escape. Caught as a key too: browsers let a second Escape through without asking the page.
+  modal.addEventListener("cancel", function (e) {
+    if (e.target === modal && typed()) { e.preventDefault(); close(); }
+  });
+  modal.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && typed()) { e.preventDefault(); close(); }
   });
   // An order that failed to save while another one was already open: said there and on the list.
   var unsaved = sessionStorage.getItem("unsaved") || "";
@@ -426,14 +489,15 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   document.addEventListener("click", function (e) {
     if (e.target.closest("#order-modal [data-close]")) {
       e.preventDefault();
-      if (mayClose()) modal.close();
+      close();
       return;
     }
     var link = e.target.closest("a[data-open]"), row = e.target.closest("[data-order]");
     // Leave new-tab clicks and text selection alone.
     if (!(link || row) || e.ctrlKey || e.metaKey || e.shiftKey || (!link && String(window.getSelection()))) return;
     e.preventDefault();
-    if (!modal.open || mayClose()) open((link || row.querySelector("a")).href);
+    var to = (link || row.querySelector("a")).href;
+    if (modal.open) leave(function () { open(to); }); else open(to);
   });
   // Save, Delete and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
   document.addEventListener("submit", function (e) {

@@ -33,7 +33,7 @@
     </details>
     {% if a['username'] == session.get('user') %}<span class="muted">This is you</span>
     {% else %}
-    <form method="post" action="{{ url_for('account_active', aid=a['id'], page=page if page > 1 else None) }}"{% if a['active'] %} data-confirm="Turn off {{ a['username'] }}? They are logged out at once and can't log in. You can turn it on again."{% endif %}>
+    <form method="post" action="{{ url_for('account_active', aid=a['id'], page=page if page > 1 else None) }}"{% if a['active'] %} data-confirm="Turn off {{ a['username'] }}?" data-more="They are logged out at once and can't log in. You can turn it on again." data-yes="Turn off"{% endif %}>
       <button class="btn{{ ' danger' if a['active'] }}" name="to" value="{{ 'off' if a['active'] else 'on' }}">{{ 'Turn off' if a['active'] else 'Turn on' }}</button>
     </form>
     {% endif %}
