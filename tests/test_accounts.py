@@ -59,14 +59,23 @@ def test_password_is_stored_hashed_and_shown_nowhere(app, admin):
     ({"username": "ana cruz"}, "username must be"), ({"username": "<b>ana"}, "username must be"), ({"username": "аna"}, "username must be"),
     ({"username": "admin"}, "already an account"), ({"username": "Viewer"}, "already an account"), ({"username": "TAKEN"}, "already an account"),
     ({"role": "owner"}, "Pick viewer or admin"), ({"role": ""}, "Pick viewer or admin"),
-    ({"password": ""}, "at least 10"), ({"password": "short-123"}, "at least 10"), ({"password": "a1b2c" * 41}, "at least 10"),
-    ({"password": "1234567890"}, "too easy"), ({"password": "aaaaaaaaaaaa"}, "too easy"), ({"password": " sunny-day-1"}, "space")])
+    ({"password": ""}, "at least 6"), ({"password": "ab-12"}, "at least 6"), ({"password": "a1b2c" * 41}, "at least 6"),
+    ({"password": "123456"}, "too easy"), ({"password": "1234567890"}, "too easy"), ({"password": "aaaaaaaaaaaa"}, "too easy"), ({"password": " sunny-day-1"}, "space")])
 def test_refuses_bad_accounts(app, admin, change, says):
     make(admin, "taken")
     before = rows(app, "accounts"), rows(app, "activity")
     r = admin.post("/accounts", data={"username": "ana", "role": "viewer", "password": PW, **change})
     assert r.status_code == 400 and says in r.get_data(as_text=True)
     assert (rows(app, "accounts"), rows(app, "activity")) == before
+
+
+@pytest.mark.parametrize("pw", ["pogi12", "sago-7", "a much longer password with words in it", "x1y2" * 50])
+def test_passwords_of_six_and_up_work(app, admin, pw):
+    """From 6 characters, and long ones are fine too: made, and good for logging in."""
+    assert admin.post("/accounts", data={"username": "ana", "role": "viewer", "password": pw}).status_code == 302
+    c = app.app.test_client()
+    assert c.post("/login", data={"username": "ana", "password": pw}).location.endswith("/calendar")
+    assert admin.post("/accounts/1/password", data={"password": pw + "!"[:200 - len(pw)]}).status_code == 302
 
 
 def test_username_is_not_case_sensitive(app, admin):

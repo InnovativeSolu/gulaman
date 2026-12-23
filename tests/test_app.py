@@ -114,9 +114,8 @@ def test_admin_save_keeps_a_status_a_viewer_moved_meanwhile(app, admin, viewer):
     r = admin.post("/orders/1/edit", data={**old_screen, "price": "x"})         # shown again with the new status
     assert r.status_code == 400 and _hidden(r, "status_was") == "confirmed"
     assert b'value="confirmed" selected' in r.data
-    viewer.post("/orders/1/status", data={"to": "delivered"})                    # moved once more meanwhile
-    admin.post("/orders/1/edit", data={**old_screen, "status": "confirmed", "status_was": "confirmed"})
-    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("delivered", "call first")
+    admin.post("/orders/1/edit", data=old_screen)
+    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("confirmed", "call first")
     r = admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "price": "x"})
     assert _hidden(r, "status_was") == "pending"                                 # a chosen status stays chosen
     admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled"})    # a real change still counts
@@ -403,6 +402,48 @@ def test_only_product_is_already_chosen_on_a_new_order(app, admin):
 def test_empty_extra_row_is_ignored(app, admin):
     _add(admin, product_id=["1", ""], qty=["1", "1"], price=["300", ""])
     assert len(rows(app, "order_items")) == 1
+
+
+def test_delivered_order_is_final(app, admin, viewer):
+    """No Edit or Delete on the page, and the server refuses both, also from a page that was still open."""
+    _add(admin)
+    form = {**ORDER, "status": "confirmed", "status_was": "confirmed", "note": "changed"}
+    for step in ("confirmed", "delivered"):
+        html = admin.get("/orders/1").text
+        assert "/orders/1/edit" in html and "/orders/1/delete" in html
+        viewer.post("/orders/1/status", data={"to": step})
+    before = rows(app), rows(app, "order_items"), rows(app, "activity")
+    html = admin.get("/orders/1").text
+    assert "/orders/1/edit" not in html and "/orders/1/delete" not in html
+    assert "Delivered orders can't be edited or deleted." in html.replace("&#39;", "'")
+    tries = [lambda: admin.get("/orders/1/edit"), lambda: admin.post("/orders/1/delete")]
+    for data in (form, {**form, "status": "pending", "status_was": "delivered"}, {**form, "price": "x"}):
+        tries.append(lambda data=data: admin.post("/orders/1/edit", data=data))
+    for send in tries:
+        r = send()
+        assert r.status_code == 302 and r.location.endswith("/orders/1")
+        assert "this order is delivered" in admin.get("/orders/1").text
+    assert (rows(app), rows(app, "order_items"), rows(app, "activity")) == before
+
+
+def test_admin_marks_as_delivered_and_a_double_send_is_no_mistake(app, admin):
+    _add(admin)
+    done = {**ORDER, "status": "delivered", "status_was": "pending"}
+    for _ in range(2):
+        assert admin.post("/orders/1/edit", data=done).status_code == 302
+        html = admin.get("/orders/1").text
+        assert "Order updated." in html and "Nothing changed" not in html
+    assert rows(app)[0]["status"] == "delivered"
+
+
+def test_deleted_delivered_order_can_still_be_restored(app, admin):
+    """Deleted before delivered orders became final."""
+    _add(admin)
+    admin.post("/orders/1/delete")
+    with app.connect() as con:
+        con.execute("UPDATE orders SET status = 'delivered'")
+    assert admin.post("/orders/1/restore").status_code == 302
+    assert rows(app)[0]["deleted_at"] is None
 
 
 def test_new_order_is_always_pending(app, admin):

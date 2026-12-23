@@ -458,6 +458,54 @@ test.describe("admin", () => {
     await expect(row(page)).toContainText("₱900.00");
   });
 
+  test("saving as delivered asks first, and after that the order is final", async ({ page }, info) => {
+    const name = `Final ${test.info().project.name}`;
+    await create(page, name);
+    await page.goto(`/orders?q=${encodeURIComponent(name)}`);
+    const open = async () => {
+      await page.locator("[data-order]").first().locator("td").nth(3).click();
+      await expect(modal(page).locator(".card")).toBeVisible();
+    };
+    await open();
+    await modal(page).getByRole("link", { name: "Edit" }).click();
+    const status = modal(page).locator('[name="status"]');
+    await status.selectOption("delivered");
+    await save(page).click();
+    expect(await answer(page, false)).toContain("Save this order as delivered? It can't be edited or deleted after that.");
+    await expect(status).toHaveValue("delivered");                                  // still open, nothing sent
+    await status.selectOption("confirmed");                                         // another status: no question
+    await save(page).click();
+    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await open();
+    await modal(page).getByRole("link", { name: "Edit" }).click();
+    await status.selectOption("delivered");
+    await save(page).click();
+    await answer(page, true);
+    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await open();
+    await expect(modal(page)).toContainText("Delivered orders can't be edited or deleted.");
+    await expect(modal(page).getByRole("link", { name: "Edit" })).toHaveCount(0);
+    await expect(modal(page).getByRole("button")).toHaveText(["×"]);
+    await checkPage(page, info, "admin-modal-delivered", { fullPage: false, mask: MASK });
+  });
+
+  test("delivered by someone else while the form is open: refused, and said", async ({ page, browser }) => {
+    const name = `Raced ${test.info().project.name}`;
+    await create(page, name);
+    await page.goto(`/orders?q=${encodeURIComponent(name)}`);
+    const id = (await page.locator("[data-order] a").getAttribute("href"))!.match(/\d+/)![0];
+    await page.locator("[data-order]").first().locator("td").nth(3).click();
+    await modal(page).getByRole("link", { name: "Edit" }).click();
+    await modal(page).locator('[name="note"]').fill("too late");
+    const viewer = await browser.newContext({ storageState: AUTH.viewer });
+    for (const to of ["confirmed", "delivered"]) await viewer.request.post(`/orders/${id}/status`, { form: { to } });
+    await viewer.close();
+    await save(page).click();
+    await expect(page.locator("main > .flash")).toContainText("this order is delivered, so it can't be edited or deleted.");
+    await page.goto(`/orders/${id}`);
+    await expect(page.locator("main")).not.toContainText("too late");
+  });
+
   test("hostile text in the modal never runs", async ({ page }) => {
     let ran = false;
     page.on("dialog", d => { ran = true; void d.dismiss(); });

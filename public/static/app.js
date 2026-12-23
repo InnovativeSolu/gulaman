@@ -208,7 +208,7 @@ function rules(form) {
     else if (f.name === "price" && f.closest(".product")) says = t && !Number(t) ? "Tick Free if it costs nothing." : "";
     else if (f.name === "password" && f.minLength > 0)          // a new password, not the login
       says = t !== t.trim() ? "It can't start or end with a space." :
-        t && (/^[0-9]+$/.test(t) || new Set(t).size < 5) ? "Too easy to guess. Use letters too, or a few words." : "";
+        t && (/^[0-9]+$/.test(t) || new Set(t).size < 4) ? "Too easy to guess. Mix letters and numbers." : "";
     else return;
     f.setCustomValidity(says);
   });
@@ -348,6 +348,16 @@ function setUpOrderForm(form) {
     update();
     if (keyed !== e.target) merge(e.target.closest(".line"));
   });
+  // Delivered is final, so ask before saving it.
+  function askIfFinal() {
+    var status = form.elements.status;
+    if (!status || status.value !== "delivered") { delete form.dataset.confirm; return; }
+    form.dataset.confirm = "Save this order as delivered?";
+    form.dataset.more = "It can't be edited or deleted after that.";
+    form.dataset.yes = "Save as delivered";
+  }
+  form.addEventListener("change", askIfFinal);
+  askIfFinal();
   form.addEventListener("input", update);
   form.addEventListener("click", function (e) {
     if (e.target.closest("[data-add-line]")) {

@@ -151,7 +151,7 @@ test.describe("admin", () => {
     await page.goto("/accounts");
     const form = page.locator("form.newaccount"), pw = form.locator('[name="password"]'), says = form.locator(".error");
     await form.locator('[name="username"]').fill("ana");
-    for (const [value, text] of [["short-1", "Too short: at least 10 characters."], ["1234567890", "Too easy to guess. Use letters too, or a few words."],
+    for (const [value, text] of [["ab-12", "Too short: at least 6 characters."], ["1234567890", "Too easy to guess. Mix letters and numbers."],
                                  [" long-enough", "It can't start or end with a space."]]) {
       await pw.fill(""); await pw.pressSequentially(value); await pw.blur();
       await expect(says).toHaveText(text);

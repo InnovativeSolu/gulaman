@@ -23,6 +23,8 @@
   {% if session.get('role') == 'admin' and (made_by or changed) %}<p class="hint"><a href="{{ url_for('activity', order=o['id']) }}">See all changes to this order</a></p>{% endif %}
   {% if o['deleted_at'] %}
   <form method="post" class="actions" action="{{ url_for('order_restore', oid=o['id']) }}"><button type="submit">Restore order</button></form>
+  {% elif session.get('role') == 'admin' and o['status'] == 'delivered' %}
+  <p class="muted">Delivered orders can't be edited or deleted.</p>
   {% elif session.get('role') == 'admin' %}
   <div class="actions">
     <a class="btn primary" data-open href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>

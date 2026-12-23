@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_pager.html" import pager %}
 {# The password can be read while typing it: the admin has to pass it on. #}
-{% macro password_box(label) %}<label>{{ label }} <input name="password" minlength="10" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" required><span class="hint">At least 10 characters</span></label>{% endmacro %}
+{% macro password_box(label) %}<label>{{ label }} <input name="password" minlength="6" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" required><span class="hint">At least 6 characters</span></label>{% endmacro %}
 {% block content %}
 <h1>Accounts</h1>
 <form method="post" action="{{ url_for('accounts') }}" class="card newaccount" autocomplete="off">

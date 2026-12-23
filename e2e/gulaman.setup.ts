@@ -44,6 +44,7 @@ setup("log in and seed orders", async ({ browser }) => {
       await admin.locator("#order-modal").getByRole("link", { name: "Edit" }).click();
       await admin.selectOption('form.order [name="status"]', o.status);          // not the list's status filter
       await admin.click('form.order button[type="submit"]');
+      if (o.status === "delivered") await answer(admin, true);           // final, so it asks first
       await expect(admin.locator("body")).toContainText("Order updated.");
       await expect(admin.locator("[data-order]")).toContainText(o.status);
     }

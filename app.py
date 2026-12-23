@@ -403,12 +403,12 @@ ROLES = ("viewer", "admin")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{2,29}")
 
 def check_new_password(pw, errors):
-    if not 10 <= len(pw) <= 200:
-        errors.append("The password must have at least 10 characters (200 at most).")
+    if not 6 <= len(pw) <= 200:           # 200: no real limit, only stops someone sending a whole book
+        errors.append("The password must have at least 6 characters (200 at most).")
     elif pw != pw.strip():
         errors.append("The password can't start or end with a space.")
-    elif pw.isdigit() or len(set(pw)) < 5:
-        errors.append("This password is too easy to guess. Use letters too, or a few words.")
+    elif pw.isdigit() or len(set(pw)) < 4:
+        errors.append("This password is too easy to guess. Mix letters and numbers.")
 
 def accounts_page(errors=(), new=None):
     """new = what was typed, shown again after an error (never the password)."""
@@ -808,6 +808,13 @@ def get_order(oid, lock=False, deleted=False):
         abort(404)
     return o, db().execute("SELECT * FROM order_items WHERE order_id=%s ORDER BY id", (oid,)).fetchall()
 
+def locked(o):
+    """A delivered order is final: nobody can edit or delete it."""
+    if o["status"] != "delivered":
+        return None
+    flash("Nothing changed: this order is delivered, so it can't be edited or deleted.")
+    return redirect(url_for("order_detail", oid=o["id"]))
+
 def save_lines(oid, lines):
     with db().cursor() as cur:
         cur.executemany(
@@ -930,9 +937,12 @@ def order_new():
 def order_edit(oid):
     if request.method == "GET":
         o, lines = get_order(oid)
-        return show_form(o, lines, o, lines, seen=fingerprint(o, lines), status_was=o["status"])
+        return locked(o) or show_form(o, lines, o, lines, seen=fingerprint(o, lines), status_was=o["status"])
     o, lines = get_order(oid, lock=True)
     d, errors = form_order(o, lines)
+    # The very form that marked it as delivered may come twice: then it is saved already, below.
+    if (errors or fingerprint(d, d["lines"]) != fingerprint(o, lines)) and (final := locked(o)):
+        return final
     seen, now, status_was = request.form.get("seen"), fingerprint(o, lines), request.form.get("status_was")
     # Status left alone in the form: keep the current one, which a viewer may have moved meanwhile.
     if d["status"] == status_was:
@@ -971,6 +981,8 @@ def order_edit(oid):
 def order_delete(oid):
     """Hides the order everywhere; the row stays, so it can be restored."""
     o, _ = get_order(oid, lock=True)
+    if final := locked(o):
+        return final
     db().execute("UPDATE orders SET deleted_at=%s WHERE id=%s", (now_text(), oid))
     log("deleted", "order", oid, o["customer_name"])
     db().commit()
