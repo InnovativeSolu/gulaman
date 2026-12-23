@@ -25,7 +25,7 @@ ACCESS = {
     ("POST", "/orders/new"):             ("login", "deny", "ok"),
     ("GET",  "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
-    ("POST", "/orders/<int:oid>/delete"): ("login", "deny", "ok"),
+    ("POST", "/orders/<int:oid>/cancel"): ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/restore"): ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/status"): ("login", "ok",  "ok"),
     ("GET",  "/analytics"):              ("login", "deny", "ok"),
@@ -45,12 +45,12 @@ ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
 # Valid form data, so a "deny" can only come from the permission check, never from validation.
 FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"},
-         "/orders/<int:oid>/status": {"to": "confirmed"},
+         "/orders/<int:oid>/status": {"to": "confirmed"}, "/orders/<int:oid>/cancel": {"note": "They backed out"},
          "/products": {"name": "Sago", "price": "50"},
          "/accounts": {"username": "newbie", "password": "long-enough-1", "role": "admin"},
          "/accounts/<int:aid>/password": {"password": "long-enough-2"},
          "/accounts/<int:aid>/active": {"to": "off"},
-         "/products/save": {"id": "1", "name": "Changed", "price": "1", "active": "1"}}
+         "/products/save": {"id": "1", "name": "Changed", "price": "1"}}
 CASES = [(m, r, role, want) for (m, r), wants in ACCESS.items()
          for role, want in zip(ROLES, wants, strict=True)]
 
@@ -156,7 +156,7 @@ HOSTILE = ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "Ana 
 
 @pytest.mark.parametrize("text", HOSTILE)
 def test_hostile_text_is_stored_and_shown_as_plain_text(app, admin, text):
-    admin.post("/products/save", data={"id": "1", "name": text, "price": "300", "active": "1"})
+    admin.post("/products/save", data={"id": "1", "name": text, "price": "300"})
     admin.post("/orders/new", data={**ORDER, "customer_name": text, "address": text, "note": text})
     (o,) = rows(app)
     assert (o["customer_name"], o["address"], o["note"], o["items"]) == (text, text, text, f"2 × {text}")
@@ -192,10 +192,12 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
     for k in ORDER:
         got[f"form {k}"] = admin.post("/orders/new", data={**ORDER, k: value})
         got[f"form second {k}"] = admin.post("/orders/new", data={**ORDER, k: [ORDER[k], value]})
+    got["cancel note"] = admin.post(f"/orders/{order_id}/cancel", data={"note": value})
+    got["cancel seen"] = admin.post(f"/orders/{order_id}/cancel", data={"note": "x", "seen": value})
     got["status"] = admin.post(f"/orders/{order_id}/status", data={"to": value})
     for k in ("name", "price"):
         got[f"product {k}"] = admin.post("/products", data={"name": "Sago", "price": "50", k: value})
-    for k in ("id", "name", "price", "active"):
+    for k in ("id", "name", "price", "free"):
         got[f"save {k}"] = admin.post("/products/save", data={"id": "1", "name": "Sago", "price": "50", k: value})
     for k in ("username", "password", "role"):
         got[f"account {k}"] = admin.post("/accounts", data={"username": "ben", "password": "long-enough-1", "role": "viewer", k: value})
@@ -226,7 +228,7 @@ def test_viewer_can_only_move_an_order_one_step_forward(app, viewer, order_id):
     assert r.status_code == 409 and b"already pending" in r.data and status() == "pending"
     assert go("confirmed").status_code == 302 and status() == "confirmed"
     r = go("confirmed")                                      # double tap, or an old screen
-    assert r.status_code == 409 and b"already confirmed" in r.data and status() == "confirmed"
+    assert r.status_code == 409 and b"already processing" in r.data and status() == "confirmed"
     assert go("delivered").status_code == 302 and status() == "delivered"
     assert go("confirmed").status_code == 409 and status() == "delivered"
     assert rows(app)[0] == {**before, "status": "delivered"}  # nothing else can change this way
@@ -234,7 +236,7 @@ def test_viewer_can_only_move_an_order_one_step_forward(app, viewer, order_id):
 
 
 def test_viewer_cannot_bring_back_a_cancelled_order(app, admin, viewer, order_id):
-    admin.post(f"/orders/{order_id}/edit", data={**ORDER, "status": "cancelled"})
+    admin.post(f"/orders/{order_id}/edit", data={**ORDER, "status": "cancelled", "note": "They backed out"})
     assert b"Mark as" not in viewer.get(f"/orders/{order_id}").data
     for to in ("confirmed", "delivered"):
         assert viewer.post(f"/orders/{order_id}/status", data={"to": to}).status_code == 409

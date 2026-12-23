@@ -1,7 +1,7 @@
 // What someone would try by hand before launch: double clicks, stale tabs, expired sessions,
-// Back after logout, hostile text. Orders made here are deleted again (other specs compare screenshots).
+// Back after logout, hostile text. Orders made here are tidied up again (other specs compare screenshots).
 import { test, expect, type Page } from "@playwright/test";
-import { AUTH, fillOrder, login, skipChecks } from "./helpers";
+import { AUTH, fillOrder, login, skipChecks, tidyUp } from "./helpers";
 
 const SAVE = 'form.order button[type="submit"]';
 const NAME = "Abuse check";
@@ -26,7 +26,7 @@ test.describe("admin", () => {
   test.afterEach(async ({ browser }) => {
     const ctx = await browser.newContext({ storageState: AUTH.admin });
     const page = await ctx.newPage();
-    for (const id of await ids(page)) await page.request.post(`/orders/${id}/delete`);
+    tidyUp(NAME);
     expect(await ids(page)).toEqual([]);
     await ctx.close();
   });
@@ -90,13 +90,15 @@ test.describe("admin", () => {
     expect(await ids(page)).toHaveLength(1);
   });
 
-  test("saving an order deleted in another tab does not bring it back", async ({ page }) => {
+  test("saving an order cancelled in another tab does not bring it back", async ({ page }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
-    await page.request.post(`/orders/${id}/delete`);
+    await page.request.post(`/orders/${id}/cancel`, { form: { note: "They backed out" } });
     const [res] = await Promise.all([page.waitForResponse(r => r.request().method() === "POST"), page.click(SAVE)]);
-    expect(res.status()).toBe(404);
-    expect(await ids(page)).toEqual([]);
+    expect(res.status()).toBe(400);
+    await expect(page.locator("main > .flash.bad")).toContainText("why this order is cancelled");
+    await page.goto(`/orders/${id}`);
+    await expect(page.locator("main")).toContainText("They backed out");
   });
 
   test("saving after the session is gone says so, keeps the form, and changes nothing", async ({ page, context, browser }) => {

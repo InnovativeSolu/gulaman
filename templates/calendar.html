@@ -37,8 +37,9 @@
     {% for o in orders %}
     <li data-order>
       <span class="when">{% if not day %}{{ o['order_date']|mdy }}<br>{% endif %}{{ o['order_time']|ampm or 'No time' }}</span>
-      <span class="what"><a href="{{ url_for('order_detail', oid=o['id']) }}">{{ o['customer_name'] }}</a><br>{{ o['items'][:60] }}{{ '…' if o['items']|length > 60 }}</span>
-      <span class="pill {{ o['status'] }}">{{ o['status'] }}</span>
+      <span class="what"><a href="{{ url_for('order_detail', oid=o['id']) }}">{{ o['customer_name'] }}</a></span>
+      <span class="pill {{ o|state }}">{{ o|state }}</span>
+      <span class="cut">{{ o['items'][:120] }}</span>
     </li>
     {% endfor %}
   </ul>

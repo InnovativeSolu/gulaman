@@ -25,11 +25,11 @@ def test_wrong_password_rejected(app):
     assert c.get("/orders").status_code == 302
 
 
-def test_viewer_cannot_add_edit_or_delete(viewer):
+def test_viewer_cannot_add_edit_or_cancel(viewer):
     assert viewer.get("/orders").status_code == 200
     assert viewer.get("/orders/new").status_code == 403
     assert viewer.post("/orders/new", data=ORDER).status_code == 403
-    assert viewer.post("/orders/1/delete").status_code == 403
+    assert viewer.post("/orders/1/cancel", data={"note": "x"}).status_code == 403
 
 
 def test_admin_crud(app, admin):
@@ -40,8 +40,8 @@ def test_admin_crud(app, admin):
     assert "₱450.00".encode() in r.data          # 600 + 50 - 200
     admin.post(f"/orders/{o['id']}/edit", data={**ORDER, "status": "confirmed"})
     assert rows(app)[0]["status"] == "confirmed"
-    admin.post(f"/orders/{o['id']}/delete")
-    assert _names(admin.get("/orders")) == []
+    admin.post(f"/orders/{o['id']}/cancel", data={"note": "They backed out"})
+    assert rows(app)[0]["status"] == "cancelled"
 
 
 def test_required_fields(app, admin):
@@ -118,7 +118,7 @@ def test_admin_save_keeps_a_status_a_viewer_moved_meanwhile(app, admin, viewer):
     assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("confirmed", "call first")
     r = admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "price": "x"})
     assert _hidden(r, "status_was") == "pending"                                 # a chosen status stays chosen
-    admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled"})    # a real change still counts
+    admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "note": "x"})    # a real change still counts
     assert rows(app)[0]["status"] == "cancelled"
 
 
@@ -259,10 +259,10 @@ def test_order_with_several_products(app, admin, viewer):
     html = viewer.get("/orders/1").get_data(as_text=True)
     assert "3 × Leche flan" in html and "₱1,049.97" in html     # 1,199.97 + 50 - 200
     assert "₱900.00</dd>" in html and "₱299.97</dd>" in html                      # each product's own amount
-    # editing replaces the lines, deleting the order keeps them for a restore
+    # editing replaces the lines, cancelling the order keeps them
     admin.post("/orders/1/edit", data=ORDER)
     assert [r["qty"] for r in rows(app, "order_items")] == [2] and rows(app)[0]["total"] == 600
-    admin.post("/orders/1/delete")
+    admin.post("/orders/1/cancel", data=CANCEL)
     assert len(rows(app, "order_items")) == 1
 
 
@@ -276,7 +276,7 @@ def test_same_product_twice_with_different_prices_is_refused(app, admin):
 def test_prices_are_fixed_once_the_order_is_made(app, admin):
     add_product(admin, "Leche flan", "120")
     _add(admin, price="250")                                                      # a special price, then the list price goes up
-    admin.post("/products/save", data={"id": ["1", "2"], "name": ["Gulaman", "Leche flan"], "price": ["400", "150"], "active": ["1", "2"]})
+    admin.post("/products/save", data={"id": ["1", "2"], "name": ["Gulaman", "Leche flan"], "price": ["400", "150"]})
     html = admin.get("/orders/1/edit").get_data(as_text=True)
     assert html.count("readonly") == 2 and 'value="1" data-price="250.00"' in html and 'data-price="150.00"' in html
     both = {**ORDER, "product_id": ["1", "2"], "qty": ["2", "1"]}
@@ -299,46 +299,188 @@ def test_editing_an_older_order_with_one_product_at_two_prices(app, admin):
     assert [(ln["qty"], ln["unit_price"]) for ln in rows(app, "order_items")] == [(3, 300), (1, 0)]
 
 
-# ---------- deleted orders and products ----------
+# ---------- cancelled orders, deleted products ----------
 
-def test_deleted_order_is_nowhere_until_restored(app, admin, viewer):
-    _add(admin, order_date="2026-12-10", customer_name="Zed")
+CANCEL = {"note": "They backed out"}
+
+
+def _hide(app, oid):
+    """As versions before "cancel" deleted an order."""
+    with app.connect() as con:
+        con.execute("UPDATE orders SET deleted_at='2026-12-22T10:00' WHERE id=%s", (oid,))
+
+
+def test_cancelled_order_leaves_the_calendar_and_the_sales_but_not_the_list(app, admin, viewer):
+    _add(admin, order_date="2026-12-10", customer_name="Zed", note="call first")
     _add(admin, order_date="2026-12-10", customer_name="Ben", qty="1")
-    before = rows(app)[0]
-    admin.post("/orders/1/delete")
-    assert rows(app)[0]["deleted_at"][:10] == app.local_today().isoformat()
-    places = ["/calendar?day=2026-12-10", "/calendar?year=2026&month=12", "/orders", "/orders?from=2026-12-10&to=2026-12-10",
-              "/orders?q=zed", "/orders?product=1", "/orders?status=pending", "/analytics?year=2026&month=12"]
+    assert admin.post("/orders/1/cancel", data=CANCEL).location.endswith("/orders/1")
+    o = rows(app)[0]
+    assert (o["status"], o["note"], o["deleted_at"], o["total"]) == ("cancelled", "They backed out", None, 600)
     for c in (admin, viewer):
-        for url in places:
+        for url in ("/calendar?day=2026-12-10", "/calendar?year=2026&month=12"):
             assert b"Zed" not in c.get(url).data, url
+        assert sorted(_names(c.get("/orders"))) == ["Ben", "Zed"] and _names(c.get("/orders?status=cancelled")) == ["Zed"]
+        html = c.get("/orders/1").text
+        assert "This order is cancelled" in html and "They backed out" in html and "Mark as" not in html
     assert b'orders">1</span>' in admin.get("/calendar?year=2026&month=12").data
     assert b"<dt>Gulaman</dt><dd>1</dd>" in admin.get("/orders?product=1").data
-    t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
-    assert t["Most ordered products"] == [["Gulaman", "1"]] and t["Sales by day, December"] == [["12/10/2026", "1", "₱300.00"]]
-    # only an admin can open it, and nobody can change it
-    assert viewer.get("/orders/1").status_code == 404 and viewer.post("/orders/1/status", data={"to": "confirmed"}).status_code == 404
-    html = admin.get("/orders/1").get_data(as_text=True)
-    assert "This order is deleted" in html and "Restore order" in html and "/edit" not in html
-    assert admin.get("/orders/1/edit").status_code == 404 and admin.post("/orders/1/edit", data=ORDER).status_code == 404
-    assert admin.post("/orders/1/delete").status_code == 404
-    # the list of deleted orders, for admins
-    assert _names(admin.get("/orders?status=deleted")) == ["Zed"] and b'value="deleted" selected' in admin.get("/orders?status=deleted").data
-    r = viewer.get("/orders?status=deleted")
-    assert _names(r) == ["Ben"] and b'value="deleted"' not in r.data
-    for _ in range(2):                                                              # twice does no harm
+    assert "/orders/1/cancel" not in admin.get("/orders/1").text and "Restore order" in admin.get("/orders/1").text
+    assert "Restore order" not in viewer.get("/orders/1").text
+    before = rows(app), rows(app, "activity")
+    admin.post("/orders/1/cancel", data={"note": "again"})                          # twice does no harm
+    assert (rows(app), rows(app, "activity")) == before
+    for _ in range(2):
         assert admin.post("/orders/1/restore").location.endswith("/orders/1")
-    assert rows(app)[0] == before and _names(admin.get("/orders?q=zed")) == ["Zed"]
-    assert admin.post("/orders/99/restore").status_code == 404
+    assert rows(app)[0]["status"] == "pending" and b"Zed" in admin.get("/calendar?day=2026-12-10").data
+    assert admin.post("/orders/99/restore").status_code == admin.post("/orders/99/cancel", data=CANCEL).status_code == 404
 
 
-def test_new_order_form_sent_again_after_its_order_was_deleted(app, admin):
+@pytest.mark.parametrize("note", ["", "   ", "\r\n", None])
+def test_cancelling_needs_a_note(app, admin, note):
+    _add(admin)
+    before = rows(app), rows(app, "activity")
+    r = admin.post("/orders/1/cancel", data={} if note is None else {"note": note})
+    assert r.status_code == 400 and "Write in the note why this order is cancelled." in r.text
+    assert '<details class="cancel" open>' in r.text                                 # the box is still open
+    r = admin.post("/orders/1/edit", data={**ORDER, "status": "cancelled", "note": note or ""})
+    assert r.status_code == 400 and "Write in the note why this order is cancelled." in r.text
+    assert (rows(app), rows(app, "activity")) == before
+    assert admin.post("/orders/1/edit", data={**ORDER, "status": "cancelled", "note": "No show"}).status_code == 302
+    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("cancelled", "No show")
+
+
+def test_edit_cannot_empty_the_note_of_an_order_cancelled_meanwhile(app, admin):
+    """The form was opened as pending; someone else cancelled the order since, and the form keeps that status."""
+    _add(admin)
+    form = {**ORDER, "status_was": "pending"}
+    admin.post("/orders/1/cancel", data=CANCEL)
+    r = admin.post("/orders/1/edit", data=form)
+    assert r.status_code == 400 and "why this order is cancelled" in r.text and rows(app)[0]["note"] == "They backed out"
+
+
+def test_cancel_does_not_overwrite_what_someone_else_changed(app, admin):
+    _add(admin)
+    seen = _hidden(admin.get("/orders/1"), "seen")
+    admin.post("/orders/1/edit", data={**ORDER, "note": "Deliver to the back door"})
+    r = admin.post("/orders/1/cancel", data={**CANCEL, "seen": seen})
+    assert r.status_code == 409 and "Not cancelled: someone else changed" in r.text
+    assert "Deliver to the back door" in r.text and "They backed out</textarea>" in r.text
+    assert rows(app)[0]["status"] == "pending"
+    assert admin.post("/orders/1/cancel", data={**CANCEL, "seen": _hidden(r, "seen")}).status_code == 302
+    assert admin.post("/orders/1/cancel", data={"note": "x" * 2001}).status_code == 302        # already cancelled
+    admin.post("/orders/1/restore")
+    assert admin.post("/orders/1/cancel", data={"note": "x" * 2001}).status_code == 400
+
+
+def test_orders_deleted_in_an_older_version_count_as_cancelled(app, admin, viewer):
+    _add(admin, order_date="2026-12-10", customer_name="Zed")
+    _add(admin, order_date="2026-12-10", customer_name="Ben", status="cancelled")
+    admin.post("/orders/2/cancel", data=CANCEL)
+    before = rows(app)[0]
+    _hide(app, 1)
+    for c in (admin, viewer):
+        for url in ("/calendar?day=2026-12-10", "/orders", "/orders?q=zed", "/orders?product=1", "/orders?status=pending"):
+            assert b"Zed" not in c.get(url).data, url
+    r = admin.get("/orders?status=cancelled")
+    assert sorted(_names(r)) == ["Ben", "Zed"] and r.text.count('<span class="pill cancelled">cancelled</span>') == 2
+    assert _names(admin.get("/orders?status=cancelled&q=zed")) == ["Zed"] and _names(admin.get("/orders?status=cancelled&q=x")) == []
+    assert _names(viewer.get("/orders?status=cancelled")) == ["Ben"] and viewer.get("/orders/1").status_code == 404
+    assert viewer.post("/orders/1/status", data={"to": "confirmed"}).status_code == 404
+    html = admin.get("/orders/1").text
+    assert "This order is cancelled" in html and "Restore order" in html and "/edit" not in html and "/cancel" not in html
+    assert admin.get("/orders/1/edit").status_code == admin.post("/orders/1/cancel", data=CANCEL).status_code == 404
+    for _ in range(2):
+        assert admin.post("/orders/1/restore").status_code == 302
+    assert rows(app)[0] == before
+
+
+def test_new_order_form_sent_again_after_its_order_was_cancelled(app, admin):
     form = {**ORDER, "form_id": "b" * 32}
-    admin.post("/orders/new", data=form); admin.post("/orders/1/delete")
+    admin.post("/orders/new", data=form); admin.post("/orders/1/cancel", data=CANCEL)
     r = admin.post("/orders/new", data=form)
-    assert r.status_code == 409 and b"deleted since" in r.data
+    assert r.status_code == 409 and b"cancelled since" in r.data
     assert admin.post("/orders/new", data={**form, "form_id": _hidden(r, "form_id")}).status_code == 302
     assert len(rows(app)) == 2
+
+
+def test_the_pages_say_processing_not_confirmed(app, admin, viewer):
+    """The stored word stays "confirmed", so an older version still understands the orders."""
+    _add(admin, order_date="2026-12-10")
+    assert "Mark as processing" in viewer.get("/orders/1").text
+    r = viewer.post("/orders/1/status", data={"to": "confirmed"}, follow_redirects=True)
+    assert "Order marked as processing." in r.text and rows(app)[0]["status"] == "confirmed"
+    for url in ("/orders", "/orders?status=confirmed", "/orders/1", "/orders/1/edit", "/calendar?day=2026-12-10", "/activity"):
+        html = re.sub(r"<[^>]+>", " ", admin.get(url).text)
+        assert "rocessing" in html and "onfirmed" not in html, url
+    assert "onfirmed" not in admin.get("/accounts").text
+
+
+# ---------- special discount ----------
+
+def test_special_discount(app, admin, viewer):
+    _add(admin, discount="50.50", order_date="2026-12-10")                           # 600 - 50.50 + 50 - 200
+    o = rows(app)[0]
+    assert (o["total"], str(o["discount"])) == (600, "50.50")
+    for c in (admin, viewer):
+        html = c.get("/orders/1").text
+        assert "<dt>Special discount</dt><dd>− ₱50.50</dd>" in html and '<dd class="bal">₱399.50</dd>' in html
+    assert "₱399.50" in admin.get("/orders").text and "Special discount: ₱50.50" in admin.get("/activity").text
+    form = admin.get("/orders/1/edit")
+    assert 'name="discount" value="50.50"' in form.text
+    seen = _hidden(form, "seen")
+    admin.post("/orders/1/edit", data={**ORDER, "discount": "20", "order_date": "2026-12-10"})
+    assert "Special discount: ₱50.50 → ₱20.00" in admin.get("/activity").text
+    r = admin.post("/orders/1/edit", data={**ORDER, "discount": "30", "order_date": "2026-12-10", "seen": seen})
+    assert r.status_code == 409 and "Special discount: ₱20.00" in r.text and 'name="discount" value="30"' in r.text
+    admin.post("/orders/1/edit", data={**ORDER, "order_date": "2026-12-10"})          # emptied = none
+    assert rows(app)[0]["discount"] == 0 and "Special discount" not in admin.get("/orders/1").text
+
+
+def test_order_forms_open_during_the_update_can_still_be_saved(app, admin):
+    """An order without a discount has the same code as before discounts, and a form without that box still works."""
+    _add(admin)
+    old_form = {k: v for k, v in ORDER.items() if k != "discount"}
+    assert admin.post("/orders/new", data=old_form).status_code == 302
+    with app.connect() as con:
+        con.execute("UPDATE orders SET discount = NULL WHERE id = 1")
+    seen = _hidden(admin.get("/orders/1/edit"), "seen")
+    with app.connect() as con:
+        con.execute("UPDATE orders SET discount = 0 WHERE id = 1")
+    assert seen == _hidden(admin.get("/orders/1/edit"), "seen")
+
+
+@pytest.mark.parametrize("discount,down,says", [
+    ("600.01", "0", "Special discount is more than the products cost (₱600.00)."), ("-1", "0", "Special discount must be a number"),
+    ("abc", "0", "Special discount must be a number"), ("1e2", "0", "Special discount must be a number"),
+    ("5.555", "0", "Special discount must be a number"), ("100", "550.01", "Down payment is more than price − discount + delivery fee."),
+    ("", "650.01", "Down payment is more than price + delivery fee.")])
+def test_refuses_a_wrong_discount(app, admin, discount, down, says):
+    r = admin.post("/orders/new", data={**ORDER, "discount": discount, "down_payment": down})
+    assert r.status_code == 400 and says in r.text and rows(app) == []
+    assert f'name="discount" value="{discount}"' in r.text                          # what was typed is kept
+
+
+@pytest.mark.parametrize("discount,down", [("600", "50"), ("100", "550"), ("0", "0"), ("0.01", "0")])
+def test_the_highest_discount_and_down_payment_fit(app, admin, discount, down):
+    assert admin.post("/orders/new", data={**ORDER, "discount": discount, "down_payment": down}).status_code == 302
+
+
+# ---------- colours of the messages ----------
+
+def _box(html):
+    return re.findall(r'<div class="flash (\w+)"', html)
+
+
+def test_good_news_is_green_and_mistakes_are_red(app, admin):
+    assert _box(admin.post("/orders/new", data=ORDER, follow_redirects=True).text) == ["good"]
+    assert _box(admin.post("/orders/new", data={**ORDER, "price": "x"}).text) == ["bad"]
+    assert _box(admin.post("/orders/1/cancel", data={"note": ""}).text) == ["bad"]
+    assert _box(admin.post("/orders/1/cancel", data=CANCEL, follow_redirects=True).text) == ["good"]
+    assert _box(admin.post("/products", data={"name": "", "price": "1"}).text) == ["bad"]
+    assert _box(admin.get("/orders?from=2026-02-30").text) == ["bad"]
+    assert _box(app.app.test_client().post("/login", data={"username": "admin", "password": "no"}).text) == ["bad"]
+    admin.post("/products", data={"name": "Sago", "price": "50"})                   # a message not seen yet, and a mistake
+    assert _box(admin.post("/products", data={"name": "Sago", "price": "50"}).text) == ["bad", "good"]
 
 
 def test_deleted_product_leaves_the_order_form_but_not_the_past(app, admin):
@@ -354,12 +496,12 @@ def test_deleted_product_leaves_the_order_form_but_not_the_past(app, admin):
     # the past stays: the order, editing it, and the sales
     assert "2 × Gulaman" in admin.get("/orders/1").get_data(as_text=True)
     assert "Gulaman (deleted)</option>" in admin.get("/orders/1/edit").get_data(as_text=True)
-    assert admin.post("/orders/1/edit", data={**ORDER, "order_date": "2026-12-10", "qty": "3"}).status_code == 302
+    assert admin.post("/orders/1/edit", data={**ORDER, "order_date": "2026-12-10", "qty": "3", "status": "delivered"}).status_code == 302
     assert _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))["Most ordered products"] == [["Gulaman", "3"]]
     # its name is still taken, and says where to find it
     r = admin.post("/products", data={"name": "gulaman", "price": "5"})
     assert r.status_code == 400 and b"Restore it below instead" in r.data
-    assert admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "5", "active": "1"}).status_code == 404
+    assert admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "5"}).status_code == 404
     admin.post("/products/1/restore")
     assert "Gulaman</option>" in admin.get("/orders/new").get_data(as_text=True) and rows(app, "products")[0]["price"] == 300
     for what in ("delete", "restore"):
@@ -405,18 +547,18 @@ def test_empty_extra_row_is_ignored(app, admin):
 
 
 def test_delivered_order_is_final(app, admin, viewer):
-    """No Edit or Delete on the page, and the server refuses both, also from a page that was still open."""
+    """No Edit or Cancel on the page, and the server refuses both, also from a page that was still open."""
     _add(admin)
     form = {**ORDER, "status": "confirmed", "status_was": "confirmed", "note": "changed"}
     for step in ("confirmed", "delivered"):
         html = admin.get("/orders/1").text
-        assert "/orders/1/edit" in html and "/orders/1/delete" in html
+        assert "/orders/1/edit" in html and "/orders/1/cancel" in html
         viewer.post("/orders/1/status", data={"to": step})
     before = rows(app), rows(app, "order_items"), rows(app, "activity")
     html = admin.get("/orders/1").text
-    assert "/orders/1/edit" not in html and "/orders/1/delete" not in html
-    assert "Delivered orders can't be edited or deleted." in html.replace("&#39;", "'")
-    tries = [lambda: admin.get("/orders/1/edit"), lambda: admin.post("/orders/1/delete")]
+    assert "/orders/1/edit" not in html and "/orders/1/cancel" not in html
+    assert "Delivered orders can't be edited or cancelled." in html.replace("&#39;", "'")
+    tries = [lambda: admin.get("/orders/1/edit"), lambda: admin.post("/orders/1/cancel", data=CANCEL)]
     for data in (form, {**form, "status": "pending", "status_was": "delivered"}, {**form, "price": "x"}):
         tries.append(lambda data=data: admin.post("/orders/1/edit", data=data))
     for send in tries:
@@ -439,11 +581,11 @@ def test_admin_marks_as_delivered_and_a_double_send_is_no_mistake(app, admin):
 def test_deleted_delivered_order_can_still_be_restored(app, admin):
     """Deleted before delivered orders became final."""
     _add(admin)
-    admin.post("/orders/1/delete")
+    _hide(app, 1)
     with app.connect() as con:
         con.execute("UPDATE orders SET status = 'delivered'")
     assert admin.post("/orders/1/restore").status_code == 302
-    assert rows(app)[0]["deleted_at"] is None
+    assert (rows(app)[0]["deleted_at"], rows(app)[0]["status"]) == (None, "delivered")
 
 
 def test_new_order_is_always_pending(app, admin):
@@ -453,21 +595,19 @@ def test_new_order_is_always_pending(app, admin):
 
 def test_price_change_and_rename_leave_old_orders_alone(app, admin):
     _add(admin)
-    admin.post("/products/save", data={"id": "1", "name": "Gulaman XL", "price": "500", "active": "1"})
+    admin.post("/products/save", data={"id": "1", "name": "Gulaman XL", "price": "500"})
     assert "2 × Gulaman <" in admin.get("/orders/1").get_data(as_text=True)
     assert 'name="price" value="300.00"' in admin.get("/orders/1/edit").get_data(as_text=True)
     admin.post("/orders/1/edit", data={**ORDER, "status": "confirmed"})
     assert rows(app)[0]["items"] == "2 × Gulaman" and rows(app)[0]["total"] == 600
 
 
-def test_hidden_product_only_on_orders_that_have_it(app, admin):
-    _add(admin)
-    add_product(admin, "Leche flan", "120")
-    admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "300"})        # unticked = hidden
-    assert "Gulaman</option>" not in admin.get("/orders/new").get_data(as_text=True)
-    assert admin.post("/orders/new", data=ORDER).status_code == 400
-    assert "Gulaman (hidden)</option>" in admin.get("/orders/1/edit").get_data(as_text=True)
-    assert admin.post("/orders/1/edit", data=ORDER).status_code == 302
+def test_every_product_can_be_ordered(app, admin):
+    """The "Can be ordered" tick is gone: a product hidden with it in an older version is back."""
+    with app.connect() as con:
+        con.execute("UPDATE products SET active = FALSE")
+    assert "Gulaman</option>" in admin.get("/orders/new").text and "Can be ordered" not in admin.get("/products").text
+    assert admin.post("/orders/new", data=ORDER).status_code == 302
 
 
 @pytest.mark.parametrize("change", [{"name": ""}, {"name": "x" * 61}, {"name": " gulaman "}, {"price": ""},
@@ -494,7 +634,7 @@ def test_free_product(app, admin):
 
 def test_product_becomes_free_and_back(app, admin):
     _add(admin)
-    page = {"id": "1", "name": "Gulaman", "active": "1"}
+    page = {"id": "1", "name": "Gulaman"}
     assert admin.post("/products/save", data={**page, "price": "0"}).status_code == 400
     assert admin.post("/products/save", data={**page, "price": "300", "free": "1"}).status_code == 302
     assert rows(app, "products")[0]["price"] == 0
@@ -513,7 +653,7 @@ def test_order_with_a_free_product(app, admin):
     html = admin.get("/orders/1").text
     assert "20 × Cups</dt><dd>FREE</dd>" in re.sub(r"\s+</dt>", "</dt>", html)
     # editing keeps it free, also when the product has a price by now
-    admin.post("/products/save", data={"id": "2", "name": "Cups", "price": "5", "active": "2"})
+    admin.post("/products/save", data={"id": "2", "name": "Cups", "price": "5"})
     edit = {**ORDER, "product_id": ["1", "2"], "qty": ["2", "10"], "price": ["300", "0"]}
     assert admin.post("/orders/1/edit", data=edit).status_code == 302
     assert rows(app)[0]["total"] == 600 and rows(app, "order_items")[-1]["unit_price"] == 0
@@ -543,7 +683,7 @@ def test_form_and_server_agree_on_the_dates(app, admin):
 
 def test_product_rename_to_taken_name_and_missing_product(app, admin):
     add_product(admin, "Leche flan", "120")
-    r = admin.post("/products/save", data={"id": "2", "name": "GULAMAN", "price": "1", "active": "2"})
+    r = admin.post("/products/save", data={"id": "2", "name": "GULAMAN", "price": "1"})
     assert r.status_code == 400 and rows(app, "products")[1]["name"] == "Leche flan"
     assert admin.post("/products/save", data={"id": "99", "name": "Sago", "price": "1"}).status_code == 404
     assert admin.post("/products/save", data={}).status_code == 400
@@ -551,7 +691,7 @@ def test_product_rename_to_taken_name_and_missing_product(app, admin):
 
 def test_one_save_changes_every_product_or_none(app, admin):
     add_product(admin, "Leche flan", "120")
-    both = {"id": ["1", "2"], "name": ["Gulaman XL", "Flan"], "price": ["350", "130"], "active": ["2"]}
+    both = {"id": ["1", "2"], "name": ["Gulaman XL", "Flan"], "price": ["350", "130"]}
     before = rows(app, "products")
     r = admin.post("/products/save", data={**both, "price": ["350", "abc"]})
     assert r.status_code == 400 and rows(app, "products") == before
@@ -559,8 +699,7 @@ def test_one_save_changes_every_product_or_none(app, admin):
     assert admin.post("/products/save", data={**both, "id": ["1", "99"]}).status_code == 404
     assert rows(app, "products") == before                                       # not half saved
     assert admin.post("/products/save", data=both).status_code == 302
-    assert [(p["name"], p["price"], p["active"]) for p in rows(app, "products")] == [
-        ("Gulaman XL", 350, False), ("Flan", 130, True)]
+    assert [(p["name"], p["price"]) for p in rows(app, "products")] == [("Gulaman XL", 350), ("Flan", 130)]
 
 
 def test_new_order_without_products_points_to_products_page(app, admin):
@@ -589,7 +728,7 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
     import importlib
     with app.connect() as con:
         con.execute("DROP TABLE order_items, products, accounts, activity, logins, schema_done")
-        con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN form_id, DROP COLUMN deleted_at")
+        con.execute("ALTER TABLE orders DROP COLUMN address, DROP COLUMN form_id, DROP COLUMN deleted_at, DROP COLUMN discount")
         con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('Old', '2026-12-22', 'x', 5)")
     mod = importlib.reload(app)
     mod.init_db()                                             # and again: every cold start runs it
@@ -603,8 +742,8 @@ def test_first_version_database_is_upgraded_in_place(app, admin):
     assert b"by admin" in c.get("/orders/1").data
 
 
-def test_delete_missing_is_404(admin):
-    assert admin.post("/orders/999/delete").status_code == 404
+def test_cancel_missing_is_404(admin):
+    assert admin.post("/orders/999/cancel", data=CANCEL).status_code == 404
 
 
 def test_errors_are_normal_pages(app, admin, viewer, monkeypatch):
@@ -718,7 +857,7 @@ def test_backup_export_restore_and_sqlite_import(app, admin, tmp_path, monkeypat
     empty = "TRUNCATE orders, order_items, products, accounts, activity RESTART IDENTITY"
     admin.post("/accounts", data={"username": "ana.cruz", "password": "long-enough-0", "role": "viewer"})
     _add(admin, customer_name="Ana", address="Peñafrancia\nñ")
-    _add(admin, customer_name="Ben", qty="1", price="99.95", down_payment="0")
+    _add(admin, customer_name="Ben", qty="1", price="99.95", discount="9.95", down_payment="0")
     saved = {t: rows(app, t) for t in backup.TABLES}
     path = backup.export(str(tmp_path))
     with open(path, encoding="utf-8") as fh:
@@ -785,7 +924,7 @@ def _add(admin, **kw):
 
 def _names(html):
     """Customer names in the list, top to bottom."""
-    return re.findall(r'data-label="Customer"><a [^>]*>([^<]*)</a>', html.get_data(as_text=True))
+    return re.findall(r'class="name"><a [^>]*>([^<]*)</a>', html.get_data(as_text=True))
 
 
 def _list(client, **filters):
@@ -847,7 +986,7 @@ def test_product_filter_and_quantity_box(app, admin):
     _add(admin, customer_name="Flan", product_id="2", qty="1500")
     _add(admin, customer_name="Sago", product_id="3", qty="7")
     _add(admin, customer_name="Gone", product_id="1", qty="100")
-    admin.post("/orders/4/edit", data={**ORDER, "customer_name": "Gone", "qty": "100", "status": "cancelled"})
+    admin.post("/orders/4/edit", data={**ORDER, "customer_name": "Gone", "qty": "100", "status": "cancelled", "note": "x"})
     with app.connect() as con:
         con.execute("INSERT INTO orders (customer_name, order_date, items) VALUES ('Older', '2026-12-01', '3 trays')")
 
@@ -936,6 +1075,11 @@ def _stats(html):
     return out
 
 
+def _deliver(app):
+    with app.connect() as con:
+        con.execute("UPDATE orders SET status='delivered' WHERE status='pending'")
+
+
 def test_analytics_adds_up(app, admin):
     add_product(admin, "Leche flan", "120")
     dec = {"down_payment": "0", "delivery_fee": "75"}                      # the fee must not count as sales
@@ -944,8 +1088,12 @@ def test_analytics_adds_up(app, admin):
     _add(admin, **{**dec, "down_payment": "100"}, order_date="2026-12-31", qty="1", price="1000")
     _add(admin, **dec, order_date="2026-11-30", qty="50", price="1")
     _add(admin, **dec, order_date="2027-12-05", qty="1", price="7")        # another year
-    _add(admin, **dec, order_date="2026-12-05", qty="99", price="1")       # cancelled below
-    admin.post("/orders/6/edit", data={**ORDER, **dec, "order_date": "2026-12-05", "qty": "99", "price": "1", "status": "cancelled"})
+    _deliver(app)
+    for status in ("pending", "confirmed", "cancelled", "delivered"):      # none of these four: the last one is deleted
+        _add(admin, **dec, order_date="2026-12-05", qty="99", price="1")
+        with app.connect() as con:
+            con.execute("UPDATE orders SET status=%s WHERE id=(SELECT max(id) FROM orders)", (status,))
+    _hide(app, 9)
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
     t = _stats(html)
     assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
@@ -956,12 +1104,24 @@ def test_analytics_adds_up(app, admin):
     assert "<dd>₱2,250.21</dd>" in html                                    # the year
 
 
+def test_sales_are_after_the_special_discount(app, admin):
+    for off in ("100", "", "0.50"):
+        _add(admin, order_date="2026-12-05", discount=off)
+    _deliver(app)
+    html = admin.get("/analytics?year=2026&month=12").text
+    t = _stats(html)
+    assert t["Sales by day, December"] == [["12/05/2026", "3", "₱1,699.50"]] and html.count("<dd>₱1,699.50</dd>") == 2
+    assert "12/05/2026: ₱1,699.50, 3 orders" in html
+    assert "/orders?from=2026-12-05&amp;to=2026-12-05&amp;status=delivered" in html      # the day opens what was counted
+
+
 def test_analytics_empty_month_and_orders_from_before_products(app, admin):
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
-    assert "No sales in December" in html and "No products ordered in December" in html
+    assert "No sales in December" in html and "No products delivered in December" in html
     with app.connect() as con:
         con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES "
-                    "('Old', '2026-12-05', 'x', 900, NULL), ('No price', '2026-12-06', 'x', NULL, 'pending')")
+                    "('Old', '2026-12-05', 'x', 900, 'delivered'), ('No price', '2026-12-06', 'x', NULL, 'delivered'), "
+                    "('No status', '2026-12-07', 'x', 5, NULL)")
     t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
     assert t["Sales by day, December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
 
@@ -970,7 +1130,7 @@ def test_analytics_lists_have_pages(app, admin):
     with app.connect() as con:
         for n in range(1, 24):                                  # 23 products and 23 days; product n was ordered n times
             pid = con.execute("INSERT INTO products (name, price) VALUES (%s, 1) RETURNING id", (f"P{n:02}",)).fetchone()["id"]
-            oid = con.execute("INSERT INTO orders (customer_name, order_date, items, total) VALUES ('A', %s, 'x', %s) "
+            oid = con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES ('A', %s, 'x', %s, 'delivered') "
                               "RETURNING id", (f"2026-12-{n:02}", n)).fetchone()["id"]
             con.execute("INSERT INTO order_items (order_id, product_id, product_name, unit_price, qty) "
                         "VALUES (%s, %s, 'x', 1, %s)", (oid, pid, n))
@@ -998,7 +1158,7 @@ def test_plots_match_the_amounts(app, admin):
     for date, price in (("2028-02-01", "1000"), ("2028-02-29", "4000"), ("2028-02-29", "500"), ("2028-05-10", "0.10")):
         _add(admin, order_date=date, qty="1", price=price, down_payment="0", delivery_fee="75")
     with app.connect() as con:                                                 # older than the form accepts is fine here
-        con.execute("UPDATE orders SET status='cancelled' WHERE total=500")
+        con.execute("UPDATE orders SET status=CASE WHEN total=500 THEN 'cancelled' ELSE 'delivered' END")
     html = admin.get("/analytics?year=2028&month=2").get_data(as_text=True)
     daily, monthly = html.split('<section class="card plot">')[1:3]
     says = re.findall(r'data-says="([^"]*)"', daily)
@@ -1114,7 +1274,7 @@ def test_products_pages_save_only_the_page_shown(app, admin):
     html = admin.get("/products?page=2").get_data(as_text=True)
     ids = re.findall(r'name="id" value="(\d+)"', html)
     assert len(ids) == 5 and 'action="/products/save?page=2"' in html and "Page 2 of 2" in html
-    data = {"id": ids, "name": [f"New {i}" for i in ids], "price": ["99"] * 5, "active": ids}
+    data = {"id": ids, "name": [f"New {i}" for i in ids], "price": ["99"] * 5}
     r = admin.post("/products/save?page=2", data={**data, "price": ["99", "0", "99", "99", "99"]})
     assert r.status_code == 400 and b"Page 2 of 2" in r.data and b'value="New ' in r.data
     r = admin.post("/products/save?page=2", data=data)
@@ -1192,7 +1352,7 @@ def test_every_question_says_what_yes_does(app, admin, viewer):
     _add(admin)
     admin.post("/accounts", data={"username": "ana", "password": "long-enough-1", "role": "viewer"})
     detail = f"/orders/{rows(app)[0]['id']}"
-    for who, url, yes in ((admin, detail, "Delete"), (viewer, detail, "Mark as confirmed"), (admin, "/products", "Delete"), (admin, "/accounts", "Turn off")):
+    for who, url, yes in ((viewer, detail, "Mark as processing"), (admin, "/products", "Delete"), (admin, "/accounts", "Turn off")):
         forms = re.findall(r"<form[^>]*data-confirm=[^>]*>", who.get(url).text)
         assert forms, url
         for f in forms:
@@ -1202,7 +1362,7 @@ def test_every_question_says_what_yes_does(app, admin, viewer):
 def test_detail_has_no_inline_js(app, admin):
     _add(admin)
     html = admin.get(f"/orders/{rows(app)[0]['id']}").data
-    assert b"onsubmit" not in html and b"data-confirm" in html
+    assert b"onsubmit" not in html and b"onclick" not in html
 
 
 @pytest.fixture

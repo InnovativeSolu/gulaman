@@ -88,7 +88,9 @@ if BEHIND_PROXY:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 STATUSES = ["pending", "confirmed", "delivered", "cancelled"]
-DELETED = "deleted"      # not a status of its own: the Orders filter admins find deleted orders with
+CANCELLED = "cancelled"
+# What the pages call a status, where that is not the stored word.
+STATUS_NAMES = {"confirmed": "processing"}
 NEXT_STATUS = {"pending": "confirmed", "confirmed": "delivered"}    # the only steps a viewer may take
 
 @app.before_request
@@ -178,14 +180,15 @@ CREATE TABLE IF NOT EXISTS orders (
 -- ALTER before the indexes: the other way round, a start and an edit can each wait for the other (deadlock).
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS address TEXT,
                    ADD COLUMN IF NOT EXISTS form_id TEXT,      -- one-time code of the "New order" form
-                   ADD COLUMN IF NOT EXISTS deleted_at TEXT;   -- set = deleted: only admins see it, and can restore it
+                   ADD COLUMN IF NOT EXISTS deleted_at TEXT,   -- set = deleted, before orders were cancelled instead: only admins see it
+                   ADD COLUMN IF NOT EXISTS discount NUMERIC(12,2) DEFAULT 0;   -- special discount in pesos, for the whole order
 CREATE INDEX IF NOT EXISTS orders_date_idx ON orders (order_date);
 CREATE UNIQUE INDEX IF NOT EXISTS orders_form_id_idx ON orders (form_id);
 CREATE TABLE IF NOT EXISTS products (
     id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name   TEXT NOT NULL,
     price  NUMERIC(12,2) NOT NULL,
-    active BOOLEAN NOT NULL DEFAULT TRUE     -- off = hidden from the order form
+    active BOOLEAN NOT NULL DEFAULT TRUE     -- not used any more: every product can be ordered
 );
 ALTER TABLE products ADD COLUMN IF NOT EXISTS deleted_at TEXT;   -- as in orders; the row stays, old orders point here
 CREATE UNIQUE INDEX IF NOT EXISTS products_name_idx ON products (lower(name));
@@ -261,7 +264,7 @@ def _drop_old_sessions():
                 "SELECT 1 FROM logins WHERE sid = %s AND username = %s", (session.get("sid"), session["user"])).fetchone()):
             session.clear()
             flash("Your login has ended. Please log in again. If that does not work, ask an admin: "
-                  "your password may have been changed, or your account turned off.")
+                  "your password may have been changed, or your account turned off.", "bad")
 
 def login_required(f):
     @wraps(f)
@@ -328,7 +331,7 @@ def login():
         aid, allowed = _begin_attempt(ip, u)
         if not allowed:
             _end_attempt(aid, failed=False)
-            flash("Too many failed logins. Try again in 15 minutes.")
+            flash("Too many failed logins. Try again in 15 minutes.", "bad")
             return render_template("login.html"), 429
         p = request.form.get("password", "")
         acct = find_account(u)
@@ -345,7 +348,7 @@ def login():
             session["mark"] = acct["mark"]
             return redirect(url_for("calendar_view"))
         _end_attempt(aid, failed=True)
-        flash("Wrong username or password.")
+        flash("Wrong username or password.", "bad")
     return render_template("login.html")
 
 @app.route("/logout", methods=["POST"])
@@ -374,9 +377,6 @@ def differences(old, new, fields):
 
 def plain(v):
     return str(v or "")
-
-def yes_no(v):
-    return "yes" if v else "no"
 
 def before_after(old, new, fields):
     return [f"{label}: {was or 'empty'} → {now or 'empty'}" for label, was, now in differences(old, new, fields)]
@@ -413,7 +413,7 @@ def check_new_password(pw, errors):
 def accounts_page(errors=(), new=None):
     """new = what was typed, shown again after an error (never the password)."""
     for e in errors:
-        flash(e)
+        flash(e, "bad")
     page, last = page_of(db().execute("SELECT count(*) AS n FROM accounts").fetchone()["n"])
     rows = db().execute(
         "SELECT id, username, role, active, created_at, (SELECT who FROM activity WHERE kind = 'account' AND ref = accounts.id "
@@ -511,8 +511,14 @@ ampm = app.jinja_env.filters["ampm"] = _shown(datetime.time.fromisoformat, "%-I:
 app.jinja_env.filters["stamp"] = _shown(datetime.datetime.fromisoformat, "%m/%d/%Y %-I:%M %p")
 
 def order_balance(o):
-    return (o["total"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
+    return (o["total"] or 0) - (o["discount"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
 app.jinja_env.globals["balance"] = order_balance
+
+def status_name(status):
+    return STATUS_NAMES.get(status, status or "")
+app.jinja_env.filters["status"] = status_name
+# An order deleted in an older version counts as cancelled.
+app.jinja_env.filters["state"] = lambda o: CANCELLED if o["deleted_at"] else status_name(o["status"])
 
 PHONE_CHARS = re.compile(r"[0-9+()\- ]+")
 # Plain amounts only: Decimal() alone would also read "1e5" as 100,000.
@@ -556,10 +562,10 @@ def form_lines(editing, old_lines, errors):
     if len(typed) > MAX_LINES:
         errors.append(f"An order can have at most {MAX_LINES} products.")
         return typed[:MAX_LINES], []
-    # A hidden or deleted product stays allowed on an order that already has it.
+    # A deleted product stays allowed on an order that already has it.
     was_named = {ln["product_id"]: ln["product_name"] for ln in old_lines}
     products = {str(p["id"]): p for p in db().execute("SELECT * FROM products").fetchall()
-                if (p["active"] and not p["deleted_at"]) or p["id"] in was_named}
+                if not p["deleted_at"] or p["id"] in was_named}
     lines = {}          # one row per product; (product, price) because older orders can have one at two prices
     for t in typed:
         p = products.get(t["product_id"])
@@ -644,12 +650,14 @@ def form_order(old=None, old_lines=()):
     products_ok = len(errors) == before
 
     money = {}
-    for k, label in (("delivery_fee", "Delivery fee"), ("down_payment", "Down payment")):
+    for k, label in (("discount", "Special discount"), ("delivery_fee", "Delivery fee"), ("down_payment", "Down payment")):
         d[k] = f.get(k, "").strip()
-        money[k] = parse_amount(d[k], label, errors)
-    fee, down = money["delivery_fee"], money["down_payment"]
-    if products_ok and fee is not None and down is not None and down > d["total"] + fee:
-        errors.append("Down payment is more than price + delivery fee.")
+        money[k] = parse_amount(d[k] or ("0" if k == "discount" else ""), label, errors)      # no discount: left empty
+    off, fee, down = money["discount"], money["delivery_fee"], money["down_payment"]
+    if products_ok and off is not None and off > d["total"]:
+        errors.append(f"Special discount is more than the products cost ({peso(d['total'])}).")
+    elif products_ok and None not in (off, fee, down) and down > d["total"] - off + fee:
+        errors.append(f"Down payment is more than price{' − discount' if off else ''} + delivery fee.")
     if not errors:
         d.update(money)
     return d, errors
@@ -682,7 +690,8 @@ def asked_month(day=None):
 @app.route("/calendar")
 @login_required
 def calendar_view():
-    """The month, and under it a card with orders: those of ?day=, or without one the next few still to deliver."""
+    """The month, and under it a card with orders: those of ?day=, or without one the next few still to deliver.
+    Cancelled orders are only in the orders list."""
     today = local_today().isoformat()
     try:
         day = datetime.date.fromisoformat(request.args.get("day", ""))
@@ -694,7 +703,8 @@ def calendar_view():
     weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
     prefix = f"{year:04d}-{month:02d}-"
     rows = db().execute(
-        "SELECT order_date, COUNT(*) c FROM orders WHERE order_date LIKE %s AND deleted_at IS NULL GROUP BY order_date",
+        "SELECT order_date, COUNT(*) c FROM orders WHERE order_date LIKE %s AND deleted_at IS NULL "
+        "AND status IS DISTINCT FROM 'cancelled' GROUP BY order_date",
         (prefix + "%",)).fetchall()
     counts = {}
     for r in rows:
@@ -702,7 +712,7 @@ def calendar_view():
         with contextlib.suppress(ValueError, TypeError):
             counts[int(r["order_date"][8:10])] = r["c"]
     # Fixed text only; the date goes in as a value.
-    where, order = ("deleted_at IS NULL AND order_date = %s", "") if day else (
+    where, order = ("deleted_at IS NULL AND status IS DISTINCT FROM 'cancelled' AND order_date = %s", "") if day else (
         "deleted_at IS NULL AND order_date >= %s AND (status IS NULL OR status NOT IN ('delivered', 'cancelled'))", "order_date, ")
     on = day.isoformat() if day else today
     # bandit B608 is a false positive below: where and order are the fixed texts above
@@ -730,7 +740,7 @@ def filter_date(key, label):
     try:
         return datetime.date.fromisoformat(raw).isoformat() if raw else ""
     except ValueError:
-        flash(f"“{label}” is not a real date, so it was not used.")
+        flash(f"“{label}” is not a real date, so it was not used.", "bad")
         return ""
 
 @app.route("/orders")
@@ -738,27 +748,28 @@ def filter_date(key, label):
 def orders():
     """Every order, newest delivery date first. Filters: ?q= customer/contact, ?from= &to= dates,
     ?status=, and ?product= (repeatable: an order matches if it has any of them).
-    Admins also have ?status=deleted, the only list that shows deleted orders."""
+    For admins, ?status=cancelled also has the orders deleted in older versions."""
     search = request.args.get("q", "").strip()[:100]
     start, end = filter_date("from", "From"), filter_date("to", "To")
     if start and end and start > end:
-        flash("“From” is after “To”, so no orders match. Swap the two dates.")
+        flash("“From” is after “To”, so no orders match. Swap the two dates.", "bad")
     status = request.args.get("status", "")
-    statuses = [*STATUSES, DELETED] if session["role"] == "admin" else STATUSES
-    status = status if status in statuses else ""
+    status = status if status in STATUSES else ""
     products = db().execute("SELECT * FROM products WHERE deleted_at IS NULL ORDER BY lower(name)").fetchall()
     asked = request.args.getlist("product")
     chosen = [p for p in products if str(p["id"]) in asked]
     ids = [p["id"] for p in chosen]
     products.sort(key=lambda p: p["id"] not in ids)     # ticked ones first: a long list scrolls
 
-    where, args = "deleted_at IS " + ("NOT NULL" if status == DELETED else "NULL"), []   # fixed text only; values go in args
+    where, args = "deleted_at IS NULL", []       # fixed text only; values go in args
+    if status == CANCELLED and session["role"] == "admin":
+        where = "(deleted_at IS NOT NULL OR status = 'cancelled')"
+    elif status:
+        where += " AND status = %s"; args.append(status)
     if start:
         where += " AND order_date >= %s"; args.append(start)
     if end:
         where += " AND order_date <= %s"; args.append(end)
-    if status and status != DELETED:
-        where += " AND status = %s"; args.append(status)
     if search:
         # Contacts are stored as 0917 434 9999; also find them typed without spaces.
         where += (" AND (customer_name ILIKE %s ESCAPE '\\' OR contact ILIKE %s ESCAPE '\\'"
@@ -780,7 +791,7 @@ def orders():
                         + " LIMIT %s OFFSET %s", [*args, PER_PAGE, (page - 1) * PER_PAGE]).fetchall()
     totals = []
     if chosen:
-        live = "" if status == "cancelled" else " AND status IS DISTINCT FROM 'cancelled'"
+        live = "" if status == CANCELLED else " AND status IS DISTINCT FROM 'cancelled'"
         sums = {r["product_id"]: r["n"] for r in db().execute(
             "SELECT product_id, SUM(qty) AS n FROM order_items JOIN orders ON orders.id = order_id "  # nosec B608
             "WHERE product_id = ANY(%s) AND " + where + live + " GROUP BY product_id", [ids, *args])}
@@ -790,12 +801,12 @@ def orders():
         shown.append(mdy(start) if day else f"{mdy(start)} – {mdy(end)}" if start and end
                      else f"From {mdy(start)}" if start else f"Until {mdy(end)}")
     if status:
-        shown.append(status.capitalize())
+        shown.append(status_name(status).capitalize())
     if chosen:
         shown.append(", ".join(p["name"] for p in chosen))
     filters = {k: v for k, v in (("q", search), ("from", start), ("to", end), ("status", status),
                                  ("product", ids)) if v}
-    return render_template("orders.html", orders=rows, statuses=statuses, products=products, ids=ids,
+    return render_template("orders.html", orders=rows, statuses=STATUSES, products=products, ids=ids,
                            q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day,
                            shown=shown, today=local_today().isoformat(), page=page, last=last)
 
@@ -809,10 +820,10 @@ def get_order(oid, lock=False, deleted=False):
     return o, db().execute("SELECT * FROM order_items WHERE order_id=%s ORDER BY id", (oid,)).fetchall()
 
 def locked(o):
-    """A delivered order is final: nobody can edit or delete it."""
+    """A delivered order is final: nobody can edit or cancel it."""
     if o["status"] != "delivered":
         return None
-    flash("Nothing changed: this order is delivered, so it can't be edited or deleted.")
+    flash("Nothing changed: this order is delivered, so it can't be edited or cancelled.", "bad")
     return redirect(url_for("order_detail", oid=o["id"]))
 
 def save_lines(oid, lines):
@@ -828,13 +839,15 @@ def fingerprint(o, lines):
         return f"{v or 0:.2f}"
     said = [o[k] or "" for k in ("customer_name", "contact", "address", "order_date", "order_time", "note", "items")]
     said += [money(o[k]) for k in ("total", "delivery_fee", "down_payment")]
+    if o["discount"]:
+        said.append(money(o["discount"]))
     said += [[ln["product_id"], money(ln["unit_price"]), ln["qty"]] for ln in lines]
     return hashlib.sha256(repr(said).encode()).hexdigest()[:16]
 
 ORDER_FIELDS = [("customer_name", "Customer", plain), ("contact", "Contact", plain), ("address", "Delivery address", plain),
                 ("order_date", "Date", mdy), ("order_time", "Time", ampm), ("items", "Products", plain), ("note", "Note", plain),
-                ("total", "Price", peso), ("delivery_fee", "Delivery fee", peso), ("down_payment", "Down payment", peso)]
-STATUS_FIELD = ("status", "Status", plain)
+                ("total", "Price", peso), ("discount", "Special discount", peso), ("delivery_fee", "Delivery fee", peso), ("down_payment", "Down payment", peso)]
+STATUS_FIELD = ("status", "Status", status_name)
 
 def saved_now(o, d):
     """What the saved order o has where the typed form d says something else."""
@@ -843,7 +856,7 @@ def saved_now(o, d):
 def show_form(o, lines, old=None, old_lines=(), **hidden):
     """The order form. old = the saved order when editing. hidden = form_id, seen, status_was."""
     sold = {ln["product_id"]: ln["unit_price"] for ln in reversed(old_lines)}
-    products = db().execute("SELECT * FROM products WHERE (active AND deleted_at IS NULL) OR id = ANY(%s) "
+    products = db().execute("SELECT * FROM products WHERE deleted_at IS NULL OR id = ANY(%s) "
                             "ORDER BY lower(name)", (list(sold),)).fetchall()
     for p in products:
         p["price"] = sold.get(p["id"], p["price"])          # already in the order: the price as sold
@@ -858,12 +871,14 @@ def show_form(o, lines, old=None, old_lines=(), **hidden):
 
 @app.route("/orders/<int:oid>")
 @login_required
-def order_detail(oid):
+def order_detail(oid, note=None):
+    """note = what was typed in the Cancel order box, shown again after a mistake."""
     o, lines = get_order(oid, deleted=session["role"] == "admin")
     made = db().execute("SELECT who FROM activity WHERE kind='order' AND ref=%s AND action='created'", (oid,)).fetchone()
     changed = db().execute("SELECT at, who FROM activity WHERE kind='order' AND ref=%s AND action<>'created' "
                            "ORDER BY id DESC LIMIT 1", (oid,)).fetchone()
-    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]),
+    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]), note=note,
+                           seen=fingerprint(o, lines),
                            made_by=made["who"] if made else None, changed=changed)
 
 @app.route("/orders/<int:oid>/status", methods=["POST"])
@@ -878,13 +893,13 @@ def order_status(oid):
     row = db().execute("UPDATE orders SET status=%s WHERE id=%s AND status=%s AND deleted_at IS NULL RETURNING customer_name",
                        (to, oid, before)).fetchone()
     if row:
-        log("changed", "order", oid, row["customer_name"], [f"Status: {before} → {to}"])
+        log("changed", "order", oid, row["customer_name"], [f"Status: {status_name(before)} → {status_name(to)}"])
     db().commit()
     if not row:
         o = get_order(oid)[0]
-        flash(f"Not changed: this order is already {o['status']}.")
+        flash(f"Not changed: this order is already {status_name(o['status'])}.", "bad")
         return order_detail(oid), 409
-    flash(f"Order marked as {to}.")
+    flash(f"Order marked as {status_name(to)}.")
     return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/new", methods=["GET", "POST"])
@@ -899,23 +914,23 @@ def order_new():
             form_id = None
         if errors:
             for e in errors:
-                flash(e)
+                flash(e, "bad")
             return show_form(d, d["typed_lines"], form_id=form_id or secrets.token_hex(16)), 400
         row = db().execute("""INSERT INTO orders
-            (customer_name,contact,address,order_date,order_time,items,total,delivery_fee,
+            (customer_name,contact,address,order_date,order_time,items,total,discount,delivery_fee,
              down_payment,note,status,created_at,form_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (form_id) DO NOTHING RETURNING id""",
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (form_id) DO NOTHING RETURNING id""",
             (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
-             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
+             d["total"], d["discount"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
              now_text(), form_id)).fetchone()
         if not row:
             first = db().execute("SELECT id FROM orders WHERE form_id=%s", (form_id,)).fetchone()
             o, lines = get_order(first["id"] if first else 0, deleted=True)
-            if not o["deleted_at"] and fingerprint(o, lines) == fingerprint(d, d["lines"]):
+            if not o["deleted_at"] and o["status"] != CANCELLED and fingerprint(o, lines) == fingerprint(d, d["lines"]):
                 flash("This order was already added.")
                 return redirect(url_for("calendar_view", day=o["order_date"]))
             flash(f"Not added yet: this form already added an order for {o['customer_name']}"
-                  f"{', deleted since' if o['deleted_at'] else ''}. If this is another order, press Add order again.")
+                  f"{', cancelled since' if o['deleted_at'] or o['status'] == CANCELLED else ''}. If this is another order, press Add order again.", "bad")
             return show_form(d, d["typed_lines"], form_id=secrets.token_hex(16)), 409
         save_lines(row["id"], d["lines"])
         log("created", "order", row["id"], d["customer_name"], filled_in(d, ORDER_FIELDS))
@@ -927,9 +942,11 @@ def order_new():
     except ValueError:
         pre = local_today()
     # Every form field present (empty): a dict missing "items" makes Jinja fall back to dict.items.
-    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items", "note"), "")
+    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items", "note", "discount"), "")
     return show_form(blank | {"status": "pending", "order_date": pre.isoformat(), "delivery_fee": 0, "down_payment": 0},
                      [], form_id=secrets.token_hex(16))
+
+WHY = "Write in the note why this order is cancelled."
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
 @login_required
@@ -947,21 +964,23 @@ def order_edit(oid):
     # Status left alone in the form: keep the current one, which a viewer may have moved meanwhile.
     if d["status"] == status_was:
         d["status"] = status_was = o["status"]
+    if d["status"] == CANCELLED and not d["note"]:
+        errors.append(WHY)
     if errors:
         for e in errors:
-            flash(e)
+            flash(e, "bad")
         return show_form(d, d["typed_lines"], o, lines, seen=seen, status_was=status_was), 400
     # Changed since this form was opened, and not by this very form being sent twice.
     if seen and seen != now and fingerprint(d, d["lines"]) != now:
         flash("Not saved: someone else changed this order while you had it open. What you typed is still here. "
-              "Saving again replaces their changes.")
+              "Saving again replaces their changes.", "bad")
         if other := saved_now(o, d):
-            flash(f"The saved order now has: {other}")
+            flash(f"The saved order now has: {other}", "bad")
         return show_form(d, d["typed_lines"], o, lines, seen=now, status_was=status_was), 409
     db().execute("""UPDATE orders SET customer_name=%s,contact=%s,address=%s,order_date=%s,
-        order_time=%s,items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
+        order_time=%s,items=%s,total=%s,discount=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
         (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
-         d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
+         d["total"], d["discount"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
     db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
     save_lines(oid, d["lines"])
     changes = before_after(o, d, [*ORDER_FIELDS, STATUS_FIELD])
@@ -975,34 +994,49 @@ def order_edit(oid):
     flash("Order updated.")
     return redirect(url_for("order_detail", oid=oid))
 
-@app.route("/orders/<int:oid>/delete", methods=["POST"])
+@app.route("/orders/<int:oid>/cancel", methods=["POST"])
 @login_required
 @admin_required
-def order_delete(oid):
-    """Hides the order everywhere; the row stays, so it can be restored."""
-    o, _ = get_order(oid, lock=True)
+def order_cancel(oid):
+    """Off the calendar and out of the sales. The note says why; the order stays in the orders list."""
+    o, lines = get_order(oid, lock=True)
     if final := locked(o):
         return final
-    db().execute("UPDATE orders SET deleted_at=%s WHERE id=%s", (now_text(), oid))
-    log("deleted", "order", oid, o["customer_name"])
+    note = request.form.get("note", "").strip().replace("\r\n", "\n")
+    if o["status"] == CANCELLED:
+        flash("This order is already cancelled.")
+        return redirect(url_for("order_detail", oid=oid))
+    if not note or len(note) > LIMITS["note"]:
+        flash(WHY if not note else f"Note is too long (max {LIMITS['note']} characters).", "bad")
+        return order_detail(oid, note), 400
+    if request.form.get("seen") not in (None, fingerprint(o, lines)):       # their new note would be lost
+        flash("Not cancelled: someone else changed this order while you had it open. This is how it is now. "
+              "To cancel it, press Cancel order again.", "bad")
+        return order_detail(oid, note), 409
+    db().execute("UPDATE orders SET status=%s, note=%s WHERE id=%s", (CANCELLED, note, oid))
+    log("cancelled", "order", oid, o["customer_name"],
+        before_after(o, {**o, "note": note, "status": CANCELLED}, [*ORDER_FIELDS, STATUS_FIELD]))
     db().commit()
-    flash("Order deleted. To restore it: Orders, Filters, status Deleted.")
-    return redirect(url_for("orders"))
+    flash("Order cancelled.")
+    return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/<int:oid>/restore", methods=["POST"])
 @login_required
 @admin_required
 def order_restore(oid):
+    """A cancelled order starts again as pending; one deleted in an older version gets its own status back."""
     o, _ = get_order(oid, lock=True, deleted=True)
-    if o["deleted_at"]:
-        db().execute("UPDATE orders SET deleted_at=NULL WHERE id=%s", (oid,))
-        log("restored", "order", oid, o["customer_name"])
+    if o["deleted_at"] or o["status"] == CANCELLED:
+        db().execute("UPDATE orders SET deleted_at=NULL, status=%s WHERE id=%s",
+                     ("pending" if o["status"] == CANCELLED else o["status"], oid))
+        log("restored", "order", oid, o["customer_name"],
+            [] if o["deleted_at"] else [f"Status: {CANCELLED} → pending"])
         db().commit()
     flash("Order restored.")
     return redirect(url_for("order_detail", oid=oid))
 
 # ---------- products ----------
-PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", price_word), ("active", "Can be ordered", yes_no)]
+PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", price_word)]
 
 def clean_product(name, raw_price, free, errors):
     """free = the Free box is ticked: the price is 0, whatever the price box says."""
@@ -1020,12 +1054,12 @@ def clean_product(name, raw_price, free, errors):
 
 def product_code(p):
     """Short code for what a product says, to notice that someone else changed it (as fingerprint() for orders)."""
-    return hashlib.sha256(repr((p["name"], f"{p['price']:.2f}", bool(p["active"]))).encode()).hexdigest()[:16]
+    return hashlib.sha256(repr((p["name"], f"{p['price']:.2f}")).encode()).hexdigest()[:16]
 
 def products_page(errors=(), new=None, rows=None, status=400):
     """new / rows = what was typed, shown again after an error."""
     for e in errors:
-        flash(e)
+        flash(e, "bad")
     n = db().execute("SELECT count(*) FILTER (WHERE deleted_at IS NULL) AS live, count(deleted_at) AS gone "
                      "FROM products").fetchone()
     page, last = page_of(n["live"])
@@ -1035,7 +1069,7 @@ def products_page(errors=(), new=None, rows=None, status=400):
     typed = rows is not None
     if not typed:
         rows = db().execute("SELECT * FROM products WHERE deleted_at IS NULL "
-                            "ORDER BY active DESC, lower(name) LIMIT %s OFFSET %s",
+                            "ORDER BY lower(name) LIMIT %s OFFSET %s",
                             (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
         rows = [{**p, "was": product_code(p), "free": not p["price"]} for p in rows]
     return (render_template("products.html", products=rows, new=new or {}, unsaved=typed, page=page, last=last,
@@ -1071,23 +1105,23 @@ def products():
 def products_save():
     """Save every product on the page at once: all of them, or none if one is wrong."""
     f = request.form
-    shown, free = f.getlist("active"), f.getlist("free")
-    typed = [{"id": i, "name": n, "price": p, "active": i in shown, "free": i in free, "was": w} for i, n, p, w in
+    free = f.getlist("free")
+    typed = [{"id": i, "name": n, "price": p, "free": i in free, "was": w} for i, n, p, w in
              zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), f.getlist("was"), fillvalue="")]
     if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
         abort(400)
     errors, status = [], 400
-    clean = [(*clean_product(t["name"], t["price"], t["free"], errors), t["active"], int(t["id"])) for t in typed]
+    clean = [(*clean_product(t["name"], t["price"], t["free"], errors), int(t["id"])) for t in typed]
     if not errors:
         try:
             saved = {p["id"]: p for p in db().execute(
                 "SELECT * FROM products WHERE id = ANY(%s) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
-                ([row[3] for row in clean],))}
-            for t, (name, price, active, pid) in zip(typed, clean, strict=True):
-                now = {"name": name, "price": price, "active": active}
+                ([row[2] for row in clean],))}
+            for t, (name, price, pid) in zip(typed, clean, strict=True):
+                now = {"name": name, "price": price}
                 if t["was"] == product_code(now):              # not touched here: keep what others made of it
                     if p := saved.get(pid):
-                        t.update(name=p["name"], price=p["price"], free=not p["price"], active=p["active"], was=product_code(p))
+                        t.update(name=p["name"], price=p["price"], free=not p["price"], was=product_code(p))
                     continue
                 if pid not in saved:
                     abort(404)
@@ -1095,11 +1129,11 @@ def products_save():
                 if t["was"] and product_code(p) not in (t["was"], product_code(now)):
                     t["was"], status = product_code(p), 409
                     errors.append(f"Not saved: someone else changed {p['name']} while you had this page open. It is now "
-                                  f"{price_word(p['price'])}, {'can' if p['active'] else 'can not'} be ordered. What you typed is "
+                                  f"{price_word(p['price'])}. What you typed is "
                                   "still here. Saving again replaces their change.")
                     continue
                 if changes := before_after(saved[pid], now, PRODUCT_FIELDS):
-                    db().execute("UPDATE products SET name=%s, price=%s, active=%s WHERE id=%s", (name, price, active, pid))
+                    db().execute("UPDATE products SET name=%s, price=%s WHERE id=%s", (name, price, pid))
                     log("changed", "product", pid, name, changes)
                     saved[pid] = now
             if errors:
@@ -1163,11 +1197,11 @@ def plot(points, thick):
 @login_required
 @admin_required
 def analytics():
-    """Sales = full product price (orders.total) by delivery date, without cancelled and deleted orders."""
+    """Sales = product price minus special discount, by delivery date. Only delivered orders count."""
     year, month, prev, nxt = asked_month()
     this_month = f"{year:04d}-{month:02d}-%"
-    sales = ("SELECT left(order_date, %s) AS period, COALESCE(SUM(total), 0) AS sales, count(*) AS orders FROM orders "
-             "WHERE order_date LIKE %s AND deleted_at IS NULL AND status IS DISTINCT FROM 'cancelled' GROUP BY 1 ORDER BY 1")
+    sales = ("SELECT left(order_date, %s) AS period, COALESCE(SUM(total - COALESCE(discount, 0)), 0) AS sales, count(*) AS orders FROM orders "
+             "WHERE order_date LIKE %s AND deleted_at IS NULL AND status = 'delivered' GROUP BY 1 ORDER BY 1")
     daily = db().execute(sales, (10, this_month)).fetchall()
     found = {r["period"]: r for r in db().execute(sales, (7, f"{year:04d}-%")).fetchall()}
     monthly = [{"month": m, "name": calendar.month_name[m],
@@ -1183,7 +1217,7 @@ def analytics():
     products = db().execute(
         "SELECT p.name, SUM(i.qty) AS qty FROM order_items i JOIN orders o ON o.id = i.order_id "
         "JOIN products p ON p.id = i.product_id "
-        "WHERE o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status IS DISTINCT FROM 'cancelled' "
+        "WHERE o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
         "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", (this_month,)).fetchall()
     size = 10           # two lists on this page, so each has its own page number: ?top= and ?days=
     top, top_last = page_of(len(products), "top", size)

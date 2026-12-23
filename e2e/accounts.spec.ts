@@ -1,6 +1,6 @@
 // Accounts and the activity log. The accounts are made in gulaman.setup.ts; what changes here is put back.
 import { test, expect } from "@playwright/test";
-import { answer, AUTH, checkPage } from "./helpers";
+import { answer, AUTH, checkPage, tidyUp } from "./helpers";
 
 const ANA = "ana.cruz", PW = `e2e-${ANA}-pass`;
 test.use({ storageState: AUTH.admin });
@@ -82,7 +82,10 @@ test("activity: says who changed what, and an order opens in the modal", async (
   await modal.getByRole("link", { name: "See all changes to this order" }).click();
   await expect(page.locator(".activity > li")).toHaveCount(2);
   await page.locator(".activity a").first().click();
-  await modal.getByRole("button", { name: "Delete" }).click();
-  await answer(page, true);
-  await expect(first).toContainText("admin deleted order");
+  await modal.locator("summary", { hasText: "Cancel order" }).click();
+  await modal.getByLabel("Note: why is it cancelled?").fill("Wrong day");
+  await modal.getByRole("button", { name: "Yes, cancel this order" }).click();
+  await expect(first).toContainText("admin cancelled order");
+  await expect(first).toContainText("Note: empty → Wrong day");
+  tidyUp(name);
 });

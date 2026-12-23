@@ -1,6 +1,7 @@
 // Shared page checks (sweng template). checkPage() = the "look at it" rule, mechanised.
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -29,6 +30,20 @@ export async function answer(page: Page, yes: boolean) {
   await box.getByRole("button").nth(yes ? 0 : 1).click();
   await expect(box.filter({ hasText: title })).toBeHidden();      // another question may follow at once
   return text;
+}
+
+/** Runs SQL in the throwaway database of this test server (a local socket in a temp folder; it can't reach any other). */
+function sql(query: string) {
+  const dir = fs.readFileSync(path.join(__dirname, `.db-${process.env.E2E_PORT ?? 5055}`), "utf8").trim();
+  execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", dir, "-p", "54331", "-U", "test", "-d", "postgres", "-c", query]);
+}
+/** Takes the orders of a test off every page (the app itself never removes one, it cancels it). */
+export function tidyUp(name: string) {
+  sql(`UPDATE orders SET deleted_at = 'test', status = 'pending', customer_name = 'tidied up' WHERE customer_name LIKE '${name.replace(/'/g, "''")}%'`);
+}
+/** Marks every order of a customer as delivered, without two clicks for each. */
+export function deliver(name: string) {
+  sql(`UPDATE orders SET status = 'delivered' WHERE customer_name = '${name.replace(/'/g, "''")}'`);
 }
 
 /** Lets the order form send something wrong, to see what the server says and how that is shown. */

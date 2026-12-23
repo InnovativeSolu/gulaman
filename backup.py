@@ -23,7 +23,7 @@ from psycopg.rows import dict_row
 TABLES = {
     "products": ["id", "name", "price", "active", "deleted_at"],
     "orders": ["id", "customer_name", "contact", "address", "order_date", "order_time", "items", "total",
-               "delivery_fee", "down_payment", "note", "status", "created_at", "deleted_at"],
+               "discount", "delivery_fee", "down_payment", "note", "status", "created_at", "deleted_at"],
     "order_items": ["id", "order_id", "product_id", "product_name", "unit_price", "qty"],
     "accounts": ["id", "username", "role", "pw_hash", "active", "mark", "created_at"],
     "activity": ["id", "at", "who", "action", "kind", "ref", "name", "changes"],

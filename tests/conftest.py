@@ -74,4 +74,4 @@ def viewer(app):
 
 ORDER = {"customer_name": "Ana", "contact": "0917 123 4567", "order_date": datetime.date.today().isoformat(),
          "order_time": "10:00", "address": "12 Mabini St", "product_id": "1", "qty": "2", "price": "300",
-         "delivery_fee": "50", "down_payment": "200", "note": "", "status": "pending"}      # price 600, total 450
+         "discount": "", "delivery_fee": "50", "down_payment": "200", "note": "", "status": "pending"}      # price 600, total 450

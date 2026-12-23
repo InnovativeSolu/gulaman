@@ -16,7 +16,7 @@ setup("log in and seed orders", async ({ browser }) => {
       delivery_fee: "0", down_payment: "0" } },
     { products: [["Leche flan", "18"]], status: "delivered", fields: {
       customer_name: "Carla Dizon-Villanueva de los Santos", contact: "0917 812 3456", address: "Very long address line ".repeat(12),
-      order_date: "2027-01-22", delivery_fee: "250.50", down_payment: "11050.50", note: "Paid in full" } },
+      order_date: "2027-01-22", delivery_fee: "250.50", discount: "500", down_payment: "10550.50", note: "Paid in full" } },
   ];
   for (const [name, price] of [["Gulaman", "300"], ["Leche flan", "600"], ["Sago (summer only)", "80"]]) {
     await admin.goto("/products");
@@ -25,9 +25,6 @@ setup("log in and seed orders", async ({ browser }) => {
     await admin.click('button:has-text("Add product")');
     await expect(admin.locator("body")).toContainText(`${name} added.`);
   }
-  await admin.getByRole("group", { name: "Sago (summer only)" }).getByLabel("Can be ordered").uncheck();
-  await admin.getByRole("button", { name: "Save changes" }).click();
-  await expect(admin.locator("body")).toContainText("Products saved.");
   for (const o of orders) {
     await admin.goto("/orders/new");
     for (const [k, v] of Object.entries(o.fields)) await admin.fill(`[name="${k}"]`, v);
@@ -46,7 +43,7 @@ setup("log in and seed orders", async ({ browser }) => {
       await admin.click('form.order button[type="submit"]');
       if (o.status === "delivered") await answer(admin, true);           // final, so it asks first
       await expect(admin.locator("body")).toContainText("Order updated.");
-      await expect(admin.locator("[data-order]")).toContainText(o.status);
+      await expect(admin.locator("[data-order]")).toContainText(o.status === "confirmed" ? "processing" : o.status);
     }
   }
   for (const [name, role] of [["ana.cruz", "viewer"], ["ben", "admin"]]) {

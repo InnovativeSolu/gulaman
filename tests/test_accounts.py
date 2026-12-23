@@ -166,15 +166,16 @@ def test_log_says_who_did_what_to_an_order(app, admin):
             "address": "", "note": "a\r\nStatus: b", "delivery_fee": "50"}
     admin.post("/orders/1/edit", data=edit)
     admin.post("/orders/1/edit", data=edit)                                          # nothing changed: nothing to note
-    ben.post("/orders/1/delete")
+    ben.post("/orders/1/cancel", data={"note": "Wrong day"})
     admin.post("/orders/1/restore"); admin.post("/orders/1/restore")
     assert log(app)[2:] == [
         ("ben", "created", "order", "Zed", ("Customer: Zed\nContact: 0917 123 4567\nDelivery address: 12 Mabini St\nDate: 12/24/2026\n"
          "Time: 10:00 AM\nProducts: 2 × Gulaman\nPrice: ₱600.00\nDown payment: ₱200.00")),
-        ("ana", "changed", "order", "Zed", "Status: pending → confirmed"),
+        ("ana", "changed", "order", "Zed", "Status: pending → processing"),
         ("admin", "changed", "order", "Zed", ("Delivery address: 12 Mabini St → empty\nProducts: 2 × Gulaman → 3 × Gulaman\n"
          "Note: empty → a / Status: b\nPrice: ₱600.00 → ₱900.00\nDelivery fee: ₱0.00 → ₱50.00")),
-        ("ben", "deleted", "order", "Zed", ""), ("admin", "restored", "order", "Zed", "")]
+        ("ben", "cancelled", "order", "Zed", "Note: a / Status: b → Wrong day\nStatus: processing → cancelled"),
+        ("admin", "restored", "order", "Zed", "Status: cancelled → pending")]
     html = ana.get("/orders/1").get_data(as_text=True)
     assert "by ben" in html and "by admin" in html and "/activity" not in html
     assert "/activity?order=1" in admin.get("/orders/1").get_data(as_text=True)
@@ -194,14 +195,14 @@ def test_refused_changes_are_not_in_the_log(app, admin, viewer):
 
 def test_log_of_products_and_accounts(app, admin):
     admin.post("/products", data={"name": "Sago", "price": "50"})
-    admin.post("/products/save", data={"id": ["1", "2"], "name": ["Gulaman", "Sago XL"], "price": ["300", "60"], "active": ["1"]})
+    admin.post("/products/save", data={"id": ["1", "2"], "name": ["Gulaman", "Sago XL"], "price": ["300", "60"]})
     admin.post("/products/2/delete"); admin.post("/products/2/restore")
     make(admin, "ben", "admin")
     for url, data in (("password", {"password": "a-brand-new-one"}), ("active", {"to": "off"}), ("active", {"to": "off"}), ("active", {"to": "on"})):
         admin.post(f"/accounts/1/{url}", data=data)
     assert [r[1:] for r in log(app)] == [
         ("created", "product", "Sago", "Price: ₱50.00"),
-        ("changed", "product", "Sago XL", "Name: Sago → Sago XL\nPrice: ₱50.00 → ₱60.00\nCan be ordered: yes → no"),
+        ("changed", "product", "Sago XL", "Name: Sago → Sago XL\nPrice: ₱50.00 → ₱60.00"),
         ("deleted", "product", "Sago XL", ""), ("restored", "product", "Sago XL", ""),
         ("created", "account", "ben", "Role: admin"), ("reset the password of", "account", "ben", ""),
         ("turned off", "account", "ben", ""), ("turned on", "account", "ben", "")]
@@ -225,7 +226,7 @@ def test_a_change_that_cannot_be_logged_is_not_made(app, admin, monkeypatch):
     before = rows(app, "orders")
     app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
     monkeypatch.setattr(app, "log", lambda *a: 1 / 0)
-    for url, data in (("/orders/1/edit", {**ORDER, "note": "x"}), ("/orders/1/delete", {}), ("/orders/1/status", {"to": "confirmed"}), ("/orders/new", ORDER)):
+    for url, data in (("/orders/1/edit", {**ORDER, "note": "x"}), ("/orders/1/cancel", {"note": "x"}), ("/orders/1/status", {"to": "confirmed"}), ("/orders/new", ORDER)):
         assert admin.post(url, data=data).status_code == 500
     assert rows(app, "orders") == before
 

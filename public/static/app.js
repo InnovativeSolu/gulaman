@@ -72,7 +72,7 @@ function send(form, button, done, page, failed) {
   var data = new URLSearchParams(new FormData(form, button));      // before the button changes
   var label = button && button.textContent;
   form.sending = true;
-  if (button) button.textContent = button.classList.contains("danger") ? "Deleting…" : "Saving…";
+  if (button) button.textContent = button.classList.contains("danger") ? "Cancelling…" : "Saving…";
   function finish(call) {
     clearTimeout(timer);
     form.sending = false;
@@ -89,9 +89,9 @@ function send(form, button, done, page, failed) {
     finish(function () { failed("no connection. Try again."); });
   });
 }
-function message(text, login) {
+function message(text, login, kind) {
   var p = document.createElement("p");
-  p.className = "flash";
+  p.className = "flash " + (kind || "bad");
   p.setAttribute("role", "alert");
   p.textContent = text;
   if (login) {
@@ -185,7 +185,7 @@ var EMPTY = {
   customer_name: "Type the customer's name.", contact: "Type the contact number.", order_date: "Choose a date.",
   product_id: "Choose a product.", qty: "Type how many.", price: "Type a price.",
   delivery_fee: "Type the delivery fee, or 0 if it's free.", down_payment: "Type the down payment, or 0 if there is none yet.",
-  name: "Type the product's name.", username: "Type the username.", password: "Type the password."
+  name: "Type the product's name.", username: "Type the username.", password: "Type the password.", note: "Write why this order is cancelled."
 };
 function wrong(f) {
   var v = f.validity, date = f.type === "date";
@@ -201,10 +201,11 @@ function wrong(f) {
 }
 // What HTML can't say by itself.
 function rules(form) {
-  form.querySelectorAll("input").forEach(function (f) {
+  form.querySelectorAll("input, textarea").forEach(function (f) {
     var t = f.value, says = "";
     if (f.name === "customer_name" || (f.name === "name" && f.closest(".product")))
       says = t && !t.trim() ? EMPTY[f.name] : t && !/\p{L}/u.test(t) ? "Use at least one letter." : "";
+    else if (f.name === "note") says = f.required && t && !t.trim() ? EMPTY.note : "";
     else if (f.name === "price" && f.closest(".product")) says = t && !Number(t) ? "Tick Free if it costs nothing." : "";
     else if (f.name === "password" && f.minLength > 0)          // a new password, not the login
       says = t !== t.trim() ? "It can't start or end with a space." :
@@ -293,7 +294,7 @@ function setUpOrderForm(form) {
   };
   function quantity(row) { return parseInt(row.querySelector('[name="qty"]').value, 10) || 0; }
   function update() {
-    var price = 0, fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
+    var price = 0, off = cents(form.elements.discount.value), fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
     sums.querySelectorAll(".product-sum").forEach(function (e) { e.remove(); });
     function line(name, each, amount, free) {
       var dt = document.createElement("dt"), dd = document.createElement("dd"), small = document.createElement("span");
@@ -302,8 +303,8 @@ function setUpOrderForm(form) {
       small.textContent = each;
       dt.append(name + " ", small);
       dd.textContent = free ? "FREE" : peso(amount);
-      sums.insertBefore(dt, form.querySelector("#fee-line"));
-      sums.insertBefore(dd, form.querySelector("#fee-line"));
+      sums.insertBefore(dt, form.querySelector("#discount-line"));
+      sums.insertBefore(dd, form.querySelector("#discount-line"));
       price += amount;
     }
     rows.querySelectorAll(".line").forEach(function (r) {
@@ -314,9 +315,13 @@ function setUpOrderForm(form) {
     if (!sums.querySelector(".product-sum") && sums.dataset.oldItems) line(sums.dataset.oldItems, "", cents(sums.dataset.oldPrice));
     form.querySelector("#sum-fee").textContent = fee ? peso(fee) : "FREE";
     form.querySelector("#sum-down").textContent = (down ? "− " : "") + peso(down);
-    form.querySelector("#sum-total").textContent = peso(price + fee - down);
-    form.elements.down_payment.setCustomValidity(sums.querySelector(".product-sum") && down > price + fee ?
-      "More than the price + delivery fee (" + peso(price + fee) + ")." : "");
+    form.querySelector("#discount-line").hidden = form.querySelector("#sum-discount").hidden = !off;
+    form.querySelector("#sum-discount").textContent = "− " + peso(off);
+    form.querySelector("#sum-total").textContent = peso(price - off + fee - down);
+    var some = sums.querySelector(".product-sum"), most = price - off + fee;
+    form.elements.discount.setCustomValidity(some && off > price ? "More than the products cost (" + peso(price) + ")." : "");
+    form.elements.down_payment.setCustomValidity(some && off <= price && down > most ?
+      "More than the price " + (off ? "− discount " : "") + "+ delivery fee (" + peso(most) + ")." : "");
     recheck(form);
   }
   // A product that is already in the order: add to the quantity there instead of keeping two rows.
@@ -348,12 +353,13 @@ function setUpOrderForm(form) {
     update();
     if (keyed !== e.target) merge(e.target.closest(".line"));
   });
-  // Delivered is final, so ask before saving it.
+  // Delivered is final, so ask before saving it. Cancelled needs a note that says why.
   function askIfFinal() {
     var status = form.elements.status;
+    form.elements.note.required = !!status && status.value === "cancelled";
     if (!status || status.value !== "delivered") { delete form.dataset.confirm; return; }
     form.dataset.confirm = "Save this order as delivered?";
-    form.dataset.more = "It can't be edited or deleted after that.";
+    form.dataset.more = "It can't be edited or cancelled after that.";
     form.dataset.yes = "Save as delivered";
   }
   form.addEventListener("change", askIfFinal);
@@ -606,7 +612,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
       if (mine === opened && !show(html, url))
         body.replaceChildren(message("This order could not be opened. It may have been deleted."));
     }
-    body.replaceChildren(message("Loading…"));
+    body.replaceChildren(message("Loading…", false, "plain"));
     modal.removeAttribute("aria-busy");
     reveal();
     // A redirect means the login has ended: reloading the list goes there.
@@ -629,7 +635,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
     var to = (link || row.querySelector("a")).href;
     if (modal.open) leave(function () { open(to); }); else open(to);
   });
-  // Save, Delete and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
+  // Save, Cancel order and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
   document.addEventListener("submit", function (e) {
     var form = e.target, mine = opened;
     if (e.defaultPrevented || !modal.contains(form)) return;

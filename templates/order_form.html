@@ -4,7 +4,7 @@
   <label class="line-product">Product*
     <select name="product_id" {{ 'required' if not before_products }}>
       <option value="">Choose a product</option>
-      {% for p in products %}<option value="{{ p['id'] }}" data-price="{{ p['price'] }}" {{ 'selected' if p['id']|string == line['product_id']|string }}>{{ p['name'] }}{{ ' (deleted)' if p['deleted_at'] else ' (hidden)' if not p['active'] }}</option>{% endfor %}
+      {% for p in products %}<option value="{{ p['id'] }}" data-price="{{ p['price'] }}" {{ 'selected' if p['id']|string == line['product_id']|string }}>{{ p['name'] }}{{ ' (deleted)' if p['deleted_at'] }}</option>{% endfor %}
     </select>
   </label>
   <label class="line-qty">Quantity* <input type="number" inputmode="numeric" step="1" min="1" max="10000" name="qty" value="{{ line['qty'] }}" required></label>
@@ -35,6 +35,7 @@
       <template id="line-template">{{ line_row({'product_id': '', 'qty': 1, 'unit_price': ''}) }}</template>
       <p class="hint" id="merged" role="status"></p>
       <button type="button" class="btn js-only" data-add-line>+ Add another product</button>
+      <label class="discount">Special discount ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="discount" value="{{ o['discount'] or '' }}"><span class="hint">For the whole order. Empty = no discount.</span></label>
       {% if not new %}<p class="hint">Prices can't be changed once the order is made.</p>{% endif %}
     </fieldset>
     <div class="row">
@@ -43,6 +44,7 @@
     </div>
     {# app.js puts a line per product above the delivery fee #}
     <dl class="sums js-only" data-old-price="{{ before_products['total'] if before_products else 0 }}" data-old-items="{{ before_products['items'] if before_products }}">
+      <dt id="discount-line">Special discount</dt><dd id="sum-discount"></dd>
       <dt id="fee-line">Delivery fee</dt><dd id="sum-fee"></dd>
       <dt>Down payment</dt><dd id="sum-down"></dd>
       <dt class="bal">Total</dt><dd class="bal"><output id="sum-total"></output></dd>
@@ -52,7 +54,7 @@
     <input type="hidden" name="seen" value="{{ seen or '' }}">
     <label>Status
       <select name="status">
-        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o['status'] == s }}>{{ s|capitalize }}</option>{% endfor %}
+        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o['status'] == s }}>{{ s|status|capitalize }}</option>{% endfor %}
       </select>
     </label>
     {% endif %}

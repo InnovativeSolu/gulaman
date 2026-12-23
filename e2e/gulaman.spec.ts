@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
 import { test, expect } from "@playwright/test";
-import { answer, AUTH, login, checkPage, fillOrder, orderPage } from "./helpers";
+import { answer, AUTH, login, checkPage, fillOrder, orderPage, deliver, tidyUp } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -109,8 +109,13 @@ test.describe("admin", () => {
     await box("qty").fill("3");                                       // right because another box changed
     await expect(page.locator(".error")).toHaveCount(0);
     await box("qty").fill("2");
+    await box("down_payment").fill("600");
+    await box("discount").fill("50.01");                              // a discount leaves less to pay
     await save.click();
-    await expect(error("down_payment")).toBeVisible();
+    await expect(error("down_payment")).toHaveText("More than the price − discount + delivery fee (₱599.99).");
+    await box("discount").fill("600.01");
+    await save.click();
+    await expect(error("discount")).toHaveText("More than the products cost (₱600.00).");
     expect(sent).toBe(0);                                             // nothing wrong ever left the page
   });
 
@@ -216,7 +221,7 @@ test.describe("admin", () => {
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-22&status=confirmed&product=1&product=2/);
     await expect(names).toHaveText(["Ana Reyes"]);
-    await expect(page.locator(".shown")).toHaveText("Showing: 01/08/2027 – 01/22/2027 · Confirmed · Gulaman, Leche flan");
+    await expect(page.locator(".shown")).toHaveText("Showing: 01/08/2027 – 01/22/2027 · Processing · Gulaman, Leche flan");
     await expect(page.locator(".filterbox > summary")).toContainText("3");
     await open();                                                                      // opens on what is chosen
     await expect(page.locator(".rangehead")).toContainText("January 2027");
@@ -287,12 +292,7 @@ test.describe("admin", () => {
       await page.getByRole("link", { name: /previous/i }).click();
       await expect(page.locator("[data-order]")).toHaveCount(20);
     } finally {
-      for (let html = "x"; html; ) {
-        html = await (await page.request.get(`/orders?q=${encodeURIComponent(name)}`)).text();
-        const ids = new Set([...html.matchAll(/\/orders\/(\d+)/g)].map(m => m[1]));
-        for (const id of ids) await post(`/orders/${id}/delete`, {});
-        if (!ids.size) html = "";
-      }
+      tidyUp(name);
     }
   });
 
@@ -341,8 +341,9 @@ test.describe("admin", () => {
     await page.goto("/analytics?year=2027&month=2");
     await page.getByRole("link", { name: "Previous month" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("January 2027");
-    await page.getByRole("link", { name: "01/08/2027" }).click();
-    await expect(page.locator("[data-order] a")).toHaveText(["Ana Reyes", "Ben Santos"]);
+    await page.getByRole("link", { name: "01/22/2027" }).click();
+    await expect(page.locator("[data-order] a")).toHaveText(["Carla Dizon-Villanueva de los Santos"]);
+    await expect(page.locator(".shown")).toHaveText("Showing: 01/22/2027 · Delivered");
   });
 
   test("analytics: long lists have pages, and Next stays at the list", async ({ page }, info) => {
@@ -351,6 +352,7 @@ test.describe("admin", () => {
       for (let d = 1; d <= 12; d++)
         await post("/orders/new", { customer_name: name, contact: "09171234567", order_date: `2027-04-${String(d).padStart(2, "0")}`,
                                     product_id: 1, qty: 1, price: 300, delivery_fee: 0, down_payment: 0 });
+      deliver(name);
       await page.goto("/analytics?year=2027&month=4");
       const days = page.locator("#days"), rows = days.locator("tbody tr");
       await expect(rows).toHaveCount(10);
@@ -364,8 +366,7 @@ test.describe("admin", () => {
       await days.getByRole("link", { name: /previous/i }).click();
       await expect(rows).toHaveCount(10);
     } finally {
-      const html = await (await page.request.get(`/orders?q=${encodeURIComponent(name)}`)).text();
-      for (const id of new Set([...html.matchAll(/\/orders\/(\d+)/g)].map(m => m[1]))) await post(`/orders/${id}/delete`, {});
+      tidyUp(name);
     }
   });
 
@@ -378,14 +379,14 @@ test.describe("admin", () => {
     expect((await total.boundingBox())!.height).toBeLessThan(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await expect(plot.locator("g")).toHaveCount(31);
-    await expect(plot.locator(".mark")).toHaveCount(2);
+    await expect(plot.locator(".mark")).toHaveCount(1);
     const at = async (day: number) => { const b = (await svg.boundingBox())!; return [b.x + b.width * (day - .5) / 31, b.y + 100] as const; };
-    await page.mouse.move(...await at(22));
-    await expect(says).toHaveText("01/22/2027: ₱10,800.00, 1 order");
     await page.mouse.move(...await at(8));
-    await expect(says).toHaveText("01/08/2027: ₱2,400.00, 2 orders");
+    await expect(says).toHaveText("01/08/2027: ₱0.00, 0 orders");                        // two orders, not delivered yet
+    await page.mouse.move(...await at(22));
+    await expect(says).toHaveText("01/22/2027: ₱10,300.00, 1 order");                    // after a discount of 500
     await expect(plot.locator("g.on")).toHaveCount(1);
-    const mark = (await plot.locator("g.on .mark").boundingBox())!, [x] = await at(8);
+    const mark = (await plot.locator("g.on .mark").boundingBox())!, [x] = await at(22);
     expect(Math.abs(mark.x + mark.width / 2 - x)).toBeLessThan(2);                       // the bar is where one points
     await page.mouse.move(5, 5);
     await expect(says).toHaveText("Tap a bar to see its amount.");
@@ -416,9 +417,9 @@ test.describe("admin", () => {
 
   test("money fields ignore letters and signs while typing", async ({ page }) => {
     await page.goto("/orders/new");
-    for (const name of ["price", "delivery_fee", "down_payment"]) {
+    for (const name of ["price", "discount", "delivery_fee", "down_payment"]) {
       const field = page.locator(`[name="${name}"]`);
-      if (name === "price") await field.fill("");
+      if (name === "price" || name === "discount") await field.fill("");
       else { await expect(field, name).toHaveValue("0"); await (page.viewportSize()!.width < 600 ? field.tap() : field.click()); }                // the 0 is replaced, not added to
       await field.pressSequentially("-1e5a00.5+0");
       await expect(field, name).toHaveValue("1500.50");
@@ -429,7 +430,7 @@ test.describe("admin", () => {
     const total = page.locator("#sum-total"), sums = page.locator(".sums dd");
     const name = `Rows ${test.info().project.name}`;
     await page.goto("/orders/new?date=2027-01-15");
-    await expect(page.locator('[name="product_id"] option')).toHaveText(["Choose a product", "Gulaman", "Leche flan"]);   // not the hidden one
+    await expect(page.locator('[name="product_id"] option')).toHaveText(["Choose a product", "Gulaman", "Leche flan", "Sago (summer only)"]);
     await fillOrder(page, name, "300");
     await page.selectOption('[name="product_id"]', { label: "Leche flan" });
     await expect(page.locator('[name="price"]')).toHaveValue("600.00");
@@ -440,22 +441,22 @@ test.describe("admin", () => {
     await page.locator('[name="qty"]').nth(1).fill("3");
     await page.fill('[name="delivery_fee"]', "50");
     await page.fill('[name="down_payment"]', "200");
-    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
-    await expect(total).toHaveText("₱1,050.30");
+    await expect(page.locator("#sum-discount")).toBeHidden();                  // no discount, no line for it
+    await page.getByLabel("Special discount").fill("100.30");
+    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "− ₱100.30", "₱50.00", "− ₱200.00", "₱950.00"]);
+    await expect(total).toHaveText("₱950.00");
     await page.getByRole("button", { name: /add another product/i }).click();
     await page.getByRole("button", { name: /remove this product/i }).last().click();
     await expect(page.locator(".line")).toHaveCount(2);
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("main > .flash")).toContainText("Order added.");
     await page.goto(await orderPage(page, name));
-    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
-    await expect(page.locator("dd.bal")).toHaveText("₱1,050.30");              // the server's own sum
-    await page.getByRole("button", { name: /delete/i }).click();
-    await answer(page, true);
-    await expect(page.locator("body")).toContainText("Order deleted.");
+    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "− ₱100.30", "₱50.00", "− ₱200.00", "₱950.00"]);
+    await expect(page.locator("dd.bal")).toHaveText("₱950.00");                // the server's own sum
+    tidyUp(name);
   });
 
-  test("create, edit, delete an order on its own page", async ({ page }) => {
+  test("create, edit, cancel an order on its own page", async ({ page }) => {
     const name = `Flow ${test.info().project.name}`;
     await page.goto("/orders/new?date=2027-01-15");
     await fillOrder(page, name, "100");
@@ -466,27 +467,36 @@ test.describe("admin", () => {
     await page.fill('[name="qty"]', "2");
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("body")).toContainText("₱200.00");
-    await page.getByRole("button", { name: /delete/i }).click();
-    await answer(page, true);
-    await expect(page.locator("main > .flash")).toContainText("Order deleted.");
-    await page.goto(`/orders?q=${encodeURIComponent(name)}`);
-    await expect(page.locator("[data-order]")).toHaveCount(0);
+    await page.locator("summary", { hasText: "Cancel order" }).click();
+    const note = page.getByLabel("Note: why is it cancelled?"), yes = page.getByRole("button", { name: "Yes, cancel this order" });
+    await yes.click();
+    await expect(page.locator(".cancel .error")).toHaveText("Write why this order is cancelled.");
+    await note.fill("   ");
+    await yes.click();
+    await expect(page.locator(".cancel .error")).toHaveText("Write why this order is cancelled.");
+    await note.fill("They backed out");
+    await yes.click();
+    await expect(page.locator("main > .flash.good")).toHaveText("Order cancelled.");
+    await expect(page.locator("main")).toContainText("They backed out");
+    await page.goto("/calendar?day=2027-01-15");
+    await expect(page.locator(".dayorders")).not.toContainText(name);
+    tidyUp(name);
   });
 });
 
 test.describe("viewer", () => {
   test.use({ storageState: AUTH.viewer });
 
-  test("pages without add, edit or delete", async ({ page }, info) => {
+  test("pages without add, edit or cancel", async ({ page }, info) => {
     await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "viewer-calendar");
     await page.goto("/orders");                                await checkPage(page, info, "viewer-orders");
     await page.goto("/orders/1");                              await checkPage(page, info, "viewer-detail", { mask: MASK });
-    for (const label of [/edit/i, /delete/i, /new order|add order/i, /products/i, /analytics/i, /accounts/i, /activity/i])
+    for (const label of [/edit/i, /cancel/i, /new order|add order/i, /products/i, /analytics/i, /accounts/i, /activity/i])
       await expect(page.getByRole("link", { name: label }).or(page.getByRole("button", { name: label }))).toHaveCount(0);
     expect((await page.request.get("/orders/new")).status()).toBe(403);
     expect((await page.request.get("/products")).status()).toBe(403);
     expect((await page.request.get("/analytics")).status()).toBe(403);
-    expect((await page.request.post("/orders/1/delete")).status()).toBe(403);
+    expect((await page.request.post("/orders/1/cancel", { form: { note: "x" } })).status()).toBe(403);
   });
 
   test("logout, then Back does not show orders", async ({ page, context }) => {

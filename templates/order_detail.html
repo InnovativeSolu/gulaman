@@ -3,8 +3,8 @@
 <div class="card">
   <h1>{{ o['customer_name'] }}</h1>
   <p class="muted">{{ o['order_date']|mdy }} {{ o['order_time']|ampm }} &middot;
-     <span class="pill {{ o['status'] }}">{{ o['status'] }}</span></p>
-  {% if o['deleted_at'] %}<p class="flash">This order is deleted. It is not on the calendar, in the lists or in the sales.</p>{% endif %}
+     <span class="pill {{ o|state }}">{{ o|state }}</span></p>
+  {% if o|state == 'cancelled' %}<p class="muted">This order is cancelled. It is not on the calendar or in the sales.</p>{% endif %}
   <dl>
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
     <dt>Delivery address</dt><dd>{{ o['address'] or '—' }}</dd>
@@ -16,6 +16,7 @@
     {% for ln in lines %}<dt>{{ '{:,}'.format(ln['qty']) }} × {{ ln['product_name'] }} {% if ln['unit_price'] %}<span class="muted">at {{ ln['unit_price']|peso }}</span>{% endif %}</dt><dd>{{ (ln['qty'] * ln['unit_price'])|price }}</dd>
     {% else %}<dt>{{ o['items'] }}</dt><dd>{{ o['total']|peso }}</dd>
     {% endfor %}
+    {% if o['discount'] %}<dt>Special discount</dt><dd>− {{ o['discount']|peso }}</dd>{% endif %}
     <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso if o['delivery_fee'] else 'FREE' }}</dd>
     <dt>Down payment</dt><dd>{{ '− ' if o['down_payment'] }}{{ o['down_payment']|peso }}</dd>
     <dt class="bal">Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>
@@ -24,19 +25,28 @@
   {% if o['deleted_at'] %}
   <form method="post" class="actions" action="{{ url_for('order_restore', oid=o['id']) }}"><button type="submit">Restore order</button></form>
   {% elif session.get('role') == 'admin' and o['status'] == 'delivered' %}
-  <p class="muted">Delivered orders can't be edited or deleted.</p>
+  <p class="muted">Delivered orders can't be edited or cancelled.</p>
   {% elif session.get('role') == 'admin' %}
   <div class="actions">
     <a class="btn primary" data-open href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>
-    <form method="post" action="{{ url_for('order_delete', oid=o['id']) }}"
-          data-confirm="Delete this order?" data-more="It leaves the calendar, the lists and the sales. You can restore it later." data-yes="Delete">
-      <button class="btn danger" type="submit">Delete</button>
-    </form>
+    {% if o['status'] == 'cancelled' %}
+    <form method="post" action="{{ url_for('order_restore', oid=o['id']) }}"><button class="btn" type="submit">Restore order</button></form>
+    {% else %}
+    <details class="cancel"{{ ' open' if note is not none }}>
+      <summary class="btn danger">Cancel order</summary>
+      <form method="post" action="{{ url_for('order_cancel', oid=o['id']) }}">
+        <input type="hidden" name="seen" value="{{ seen }}">
+        <label>Note: why is it cancelled?* <textarea name="note" rows="3" maxlength="2000" required>{{ note if note is not none else o['note'] or '' }}</textarea></label>
+        <p class="hint">It leaves the calendar and the sales. You can restore it later.</p>
+        <button class="btn danger" type="submit">Yes, cancel this order</button>
+      </form>
+    </details>
+    {% endif %}
   </div>
   {% elif next_status %}
   <form method="post" class="actions" action="{{ url_for('order_status', oid=o['id']) }}"
-        data-confirm="Mark this order as {{ next_status }}?" data-more="You can't undo this." data-yes="Mark as {{ next_status }}">
-    <button type="submit" name="to" value="{{ next_status }}">Mark as {{ next_status }}</button>
+        data-confirm="Mark this order as {{ next_status|status }}?" data-more="You can't undo this." data-yes="Mark as {{ next_status|status }}">
+    <button type="submit" name="to" value="{{ next_status }}">Mark as {{ next_status|status }}</button>
   </form>
   {% endif %}
 </div>

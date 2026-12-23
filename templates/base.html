@@ -35,8 +35,9 @@
 </header>
 {% endblock %}
 <main>
-  {% with msgs = get_flashed_messages() %}
-    {% if msgs %}<div class="flash" role="status">{% for m in msgs %}<p>{{ m }}</p>{% endfor %}</div>{% endif %}
+  {# red = it did not work, green = it did #}
+  {% with msgs = get_flashed_messages(with_categories=true) %}{% for kind in ('bad', 'good') %}
+    {% for c, m in msgs if (c == 'bad') == (kind == 'bad') %}{% if loop.first %}<div class="flash {{ kind }}" role="status">{% endif %}<p>{{ m }}</p>{% if loop.last %}</div>{% endif %}{% endfor %}{% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>

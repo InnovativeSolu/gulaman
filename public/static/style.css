@@ -6,12 +6,14 @@
   --edge:#0e0d0d;--on-edge:#fff;--control:#857d7d;
   --accent:#d3090a;--accent-ink:#fff;--accent2:#ae0b0c;--soft:#efeded;--hi:#fdeaea;--hover:#f5f0f0;
   --danger:#ae0b0c;--empty:#f1efef;
+  --good:#15803d;--good-bg:#e8f7ed;--good-ink:#14532d;--bad-bg:#fdeaea;--bad-ink:#7f1d1d;
 }
 @media (prefers-color-scheme: dark){:root{
   --bg:#121010;--card:#1d1a1a;--ink:#f6f3f3;--muted:#b5adad;--line:#3a3434;--field:#161313;
   --edge:#6b6161;--on-edge:#fff;--control:#7f7575;
   --accent:#ff6259;--accent-ink:#160505;--accent2:#ff8f88;--soft:#2c2727;--hi:#43191a;--hover:#282323;
   --danger:#ff9c96;--empty:#171414;
+  --good:#4ade80;--good-bg:#12291b;--good-ink:#d1fadf;--bad-bg:#3a1718;--bad-ink:#ffdcd9;
 }}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -32,6 +34,9 @@ main{max-width:900px;margin:16px auto;padding:0 16px}
 h1{margin:0 0 16px;font-size:1.5rem;font-weight:800;line-height:1.25;letter-spacing:-.02em}
 .flash{background:var(--card);border:2px solid var(--edge);padding:8px 16px;border-radius:12px;margin-bottom:16px}
 .flash p{margin:4px 0}
+.flash.good{border-color:var(--good);background:var(--good-bg);color:var(--good-ink)}
+.flash.bad{border-color:var(--danger);background:var(--bad-bg);color:var(--bad-ink)}
+.flash a{color:inherit}
 .card{background:var(--card);border:2px solid var(--edge);border-radius:16px;padding:24px}
 .card.narrow{max-width:360px;margin:32px auto}
 .card.narrow h1{margin:0 0 16px}
@@ -100,14 +105,19 @@ button:hover,.btn:hover{filter:brightness(.92)}
 .totals p{margin:4px 0 0}
 .pager{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:16px}
 table{width:100%;border-collapse:collapse}
-.list th,.list td{padding:8px;border-bottom:1px solid var(--line);text-align:left;font-size:.9375rem}
+.list th,.list td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;font-size:.9375rem}
 .list th{font-weight:600;font-size:.8125rem}
 .list .num{font-variant-numeric:tabular-nums}
 .listbox{border:2px solid var(--edge);border-radius:16px;overflow:hidden;background:var(--card)}
 .list th{padding:8px;background:var(--edge);color:var(--on-edge)}
 .list th:first-child,.list td:first-child{padding-left:16px}
 .list th:last-child,.list td:last-child{padding-right:16px}
-.list td:nth-child(-n+2),.list .num{white-space:nowrap}
+.list .date,.list .time,.list .num{white-space:nowrap}
+.list .name{overflow-wrap:anywhere}
+/* a long list of products ends in … */
+.list .what,.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .what{width:34%;max-width:0}
+.cut{display:block}
 .list tbody tr:last-child td{border-bottom:0}
 .muted,.empty-state{color:var(--muted)}
 .empty-state{padding:24px;text-align:center;border:2px dashed var(--control);border-radius:16px}
@@ -134,18 +144,18 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .dayorders{margin-top:16px;padding:16px}
 .dayorders h2{margin:0 0 12px}
 .dayorders ul{list-style:none;margin:0;padding:0}
-.dayorders li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:12px;align-items:start;padding:12px 4px;border-top:1px solid var(--line)}
-.dayorders .when{font-size:.875rem;line-height:1.5rem;font-variant-numeric:tabular-nums}
-.dayorders .what{overflow-wrap:anywhere;color:var(--muted);font-size:.9375rem}
+.dayorders li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:0 12px;align-items:start;padding:8px 4px;border-top:1px solid var(--line)}
+.dayorders .when{grid-row:span 2;font-size:.875rem;line-height:1.5rem;font-variant-numeric:tabular-nums}
+.dayorders .what{overflow-wrap:anywhere}
+.dayorders .cut{grid-column:2/-1;color:var(--muted);font-size:.9375rem}
 .dayorders .what a{color:var(--ink);font-size:1rem}
 .dayorders .more{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;padding-top:12px;border-top:1px solid var(--line)}
 .dayorders .more a{display:inline-flex;align-items:center;min-height:44px}
 .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.8125rem;font-weight:600;text-transform:capitalize}
 .pill.pending{background:#fef9c3;color:#713f12}
-.pill.confirmed{background:#dbeafe;color:#1e3a8a}
+.pill.processing{background:#dbeafe;color:#1e3a8a}
 .pill.delivered{background:#dcfce7;color:#14532d}
 .pill.cancelled{background:#fee2e2;color:#7f1d1d}
-.pill.deleted{background:#e7e5e4;color:#44403c}
 @media (max-width:600px){
   .cal td{height:53px}
   .filterbox>summary,.calhead .btn,.account .actions .btn{padding:8px 12px}
@@ -156,10 +166,16 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
   dl{grid-template-columns:110px 1fr}
   /* order list becomes stacked cards */
   .list thead{display:none}
-  .list,.list tbody,.list tr,.list td{display:block}
-  .list tr{border:1px solid var(--control);border-radius:12px;padding:8px 12px;margin-bottom:8px;background:var(--card)}
-  .list td,.list td:first-child,.list td:last-child{border:0;padding:4px 0;display:flex;gap:12px}
-  .list td::before{content:attr(data-label);color:var(--muted);min-width:80px;font-size:.8125rem}
+  .list,.list tbody,.list td{display:block}
+  /* name and status, date time and total, products: three lines */
+  .list tr{display:grid;grid-template:"name name state" "date time num" "what what what"/auto minmax(0,1fr) auto;gap:2px 12px;align-items:center;border:1px solid var(--control);border-radius:12px;padding:8px 12px;margin-bottom:8px;background:var(--card)}
+  .list td,.list td:first-child,.list td:last-child{border:0;padding:0;font-size:.875rem}
+  .list .name{grid-area:name;font-size:1rem}
+  .list .state{grid-area:state;text-align:right}
+  .list .date{grid-area:date}
+  .list .time{grid-area:time}
+  .list .num{grid-area:num;text-align:right;font-weight:600}
+  .list .what{grid-area:what;width:auto;max-width:none;color:var(--muted)}
 }
 nav form{margin:0}
 button.linklike{background:none;color:var(--ink);padding:10px 8px;min-height:0;border:0;font-weight:400}
@@ -188,6 +204,11 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
 .line-remove{padding:0;font-size:1.25rem;margin-bottom:8px}
 .line:only-child .line-remove{visibility:hidden}
 .lines>.btn{margin-top:8px}
+.discount{max-width:256px;margin-bottom:0}
+/* Cancel order: the button opens a note */
+.cancel>summary{list-style:none}
+.cancel>summary::-webkit-details-marker{display:none}
+.cancel[open]{flex-basis:100%}
 input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 #merged:empty{display:none}
 /* what the total is made of */
@@ -197,11 +218,10 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 .sums .bal{padding-top:8px;border-top:1px solid var(--line);margin-top:4px}
 .sums dt.bal{margin-right:-16px}
 /* products page */
-.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
+.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
 .product label{margin:8px 0}
 .product button{margin-bottom:8px}
-.product.off,.account.off{background:var(--empty);border-style:dashed}
-.product:not(.item){grid-template-columns:minmax(0,1fr) 128px auto auto}
+.account.off{background:var(--empty);border-style:dashed}
 .gone{margin-top:24px;padding:16px}
 .gone ul{list-style:none;margin:0;padding:0}
 .gone li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
@@ -214,11 +234,10 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
   .line input{padding-inline:8px}
 }
 @media (max-width:760px){
-  /* name and Delete, price and Free, then the rest on its own row */
-  .product,.product:not(.item){grid-template-columns:minmax(0,1fr) auto}
-  .product:not(.item) label:first-of-type,.product:not(.item) button,.product .active{grid-column:1/-1}
-  .product .active,.product:not(.item):has(.error) button{margin-top:0}
-  .product:has(.error) .active{margin-top:0}
+  /* name and Delete, price and Free */
+  .product{grid-template-columns:minmax(0,1fr) auto}
+  .product:not(.item) label:first-of-type,.product:not(.item) button{grid-column:1/-1}
+  .product:not(.item):has(.error) button{margin-top:0}
   .product.item button{grid-area:1/2}
 }
 @media (max-width:600px){
