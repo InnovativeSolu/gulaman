@@ -16,6 +16,23 @@ test.describe("logged out", () => {
     await expect(page.locator("body")).toContainText(/wrong username or password/i);
     await checkPage(page, info, "login-error");
   });
+  test("the eye shows the password, and it is hidden again on sending", async ({ page }) => {
+    await page.goto("/login");
+    const box = page.locator('[name="password"]'), eye = page.getByRole("button", { name: "Show password" });
+    await page.fill('[name="username"]', "admin");
+    await box.fill("wrong-password");
+    await expect(box).toHaveAttribute("type", "password");
+    await eye.click();
+    await expect(box).toHaveAttribute("type", "text");
+    await expect(eye).toHaveAttribute("aria-pressed", "true");
+    await expect(box).toHaveValue("wrong-password");
+    await eye.click();
+    await expect(box).toHaveAttribute("type", "password");
+    await eye.click();
+    await page.evaluate(() => document.querySelector("form")!.addEventListener("submit", e => e.preventDefault()));
+    await box.press("Enter");                                        // sends the form, doesn't press the eye
+    await expect(box).toHaveAttribute("type", "password");
+  });
   test("pages redirect to login", async ({ page }) => {
     for (const url of [JAN, "/orders", "/orders/1", "/orders/new", "/products", "/analytics"]) {
       await page.goto(url);
@@ -48,6 +65,100 @@ test.describe("admin", () => {
     await expect(page.locator("body")).toContainText(/contact number must be an 11-digit mobile number/i);
     await expect(page.locator("body")).toContainText(/price of gulaman must be a number/i);
     await checkPage(page, info, "admin-form-errors");
+  });
+
+  test("order form: what is wrong is said under each box, and goes away once it is right", async ({ page }, info) => {
+    let sent = 0;
+    page.on("request", r => { if (r.method() === "POST") sent++; });
+    await page.goto("/orders/new?date=2027-01-15");
+    const box = (name: string) => page.locator(`form.order [name="${name}"]`);
+    const error = (name: string) => page.locator(`form.order label:has([name="${name}"]) .error`);
+    const save = page.locator('form.order button[type="submit"]');
+    await box("customer_name").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".error")).toHaveCount(0);              // an empty box is not a mistake yet
+    await save.click();
+    await expect(error("customer_name")).toHaveText("Type the customer's name.");
+    await expect(error("contact")).toHaveText("Type the contact number.");
+    await expect(error("product_id")).toHaveText("Choose a product.");
+    await expect(box("customer_name")).toBeFocused();
+    await expect(box("customer_name")).toHaveAccessibleName("Customer name*");
+    await expect(box("customer_name")).toHaveAccessibleDescription("Type the customer's name.");
+    const WRONG: [string, string, string][] = [
+      ["customer_name", "123", "Use at least one letter."], ["customer_name", "   ", "Type the customer's name."],
+      ["contact", "0917 12", "Type all 11 digits, like 0917 434 9999."],
+      ["order_date", "2062-01-15", "Too far ahead. Check the year."], ["order_date", "1999-01-15", "Too long ago. Check the year."],
+      ["qty", "0", "At least 1."], ["qty", "10001", "At most 10,000."], ["qty", "1.5", "Whole numbers only."],
+      ["price", "99.999", "At most 2 decimals, like 99.50."], ["price", "10000001", "At most 10,000,000."],
+      ["delivery_fee", "1.234", "At most 2 decimals, like 99.50."],
+    ];
+    for (const [name, value, says] of WRONG) {
+      await box(name).fill(value);
+      await box(name).blur();
+      await expect(error(name), `${name} = ${value}`).toHaveText(says);
+    }
+    await checkPage(page, info, "admin-form-messages");
+    await box("product_id").selectOption({ label: "Gulaman" });       // also fills in its price
+    for (const [name, value] of [["customer_name", "Ana"], ["contact", "09171234567"], ["order_date", "2027-01-15"],
+                                 ["qty", "2"], ["price", "300"], ["delivery_fee", "50"]])
+      await box(name).fill(value);
+    await expect(page.locator(".error")).toHaveCount(0);
+    await box("down_payment").fill("651");
+    await save.click();
+    await expect(error("down_payment")).toHaveText("More than the price + delivery fee (₱650.00).");
+    await box("qty").fill("3");                                       // right because another box changed
+    await expect(page.locator(".error")).toHaveCount(0);
+    await box("qty").fill("2");
+    await save.click();
+    await expect(error("down_payment")).toBeVisible();
+    expect(sent).toBe(0);                                             // nothing wrong ever left the page
+  });
+
+  test("a message under a box never makes a tap miss its button", async ({ page }) => {
+    await page.goto("/orders/new?date=2027-01-15");
+    await page.locator('[name="down_payment"]').fill("1.234");
+    await page.getByRole("link", { name: "Cancel" }).click({ delay: 300 });
+    await expect(page).not.toHaveURL(/new/);
+  });
+
+  test("products: Free locks the price at 0, unticked the old price comes back", async ({ page }, info) => {
+    await page.goto("/products");
+    const add = page.locator("form.product"), price = add.locator('[name="price"]'), free = add.getByRole("checkbox", { name: "Free" });
+    await add.locator('[name="name"]').fill("123");
+    await price.fill("0");
+    await add.getByRole("button").click();
+    await expect(add.locator(".error")).toHaveText(["Use at least one letter.", "Tick Free if it costs nothing."]);
+    await checkPage(page, info, "admin-products-messages");
+    await price.fill("");
+    await add.getByRole("button").click();
+    await expect(add.locator(".error").last()).toHaveText("Type a price, or tick Free.");
+    await price.fill("75");
+    await free.check();
+    await expect(price).toHaveValue("0.00");
+    await expect(price).toHaveJSProperty("readOnly", true);
+    await free.uncheck();
+    await expect(price).toHaveValue("75");
+    await expect(price).toHaveJSProperty("readOnly", false);
+    const row = page.locator(".item").first();                        // the same in the list below
+    const before = await row.locator('[name="price"]').inputValue();
+    await row.getByRole("checkbox", { name: "Free" }).check();
+    await expect(row.locator('[name="price"]')).toHaveValue("0.00");
+    await row.getByRole("checkbox", { name: "Free" }).uncheck();
+    await expect(row.locator('[name="price"]')).toHaveValue(before);
+  });
+
+  test("accounts: a weak password or a name with a space is said before sending", async ({ page }) => {
+    await page.goto("/accounts");
+    const form = page.locator("form.newaccount"), pw = form.locator('[name="password"]'), says = form.locator(".error");
+    await form.locator('[name="username"]').fill("ana");
+    for (const [value, text] of [["short-1", "Too short: at least 10 characters."], ["1234567890", "Too easy to guess. Use letters too, or a few words."],
+                                 [" long-enough", "It can't start or end with a space."]]) {
+      await pw.fill(""); await pw.pressSequentially(value); await pw.blur();
+      await expect(says).toHaveText(text);
+    }
+    await form.locator('[name="username"]').fill("a b c");
+    await form.getByRole("button").click();
+    await expect(says.first()).toHaveText("Letters, numbers, dots, dashes and underscores, no spaces.");
   });
 
   test("products, analytics, accounts, activity, not found", async ({ page }, info) => {

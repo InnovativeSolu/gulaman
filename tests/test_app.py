@@ -437,6 +437,69 @@ def test_rejects_bad_product(app, admin, change):
     assert rows(app, "products") == before
 
 
+def test_free_product(app, admin):
+    """Free is a choice: ticked, the price is 0 whatever the box says. An empty price or a 0 alone is refused."""
+    for price in ("0", "0.00", ""):
+        r = admin.post("/products", data={"name": "Cups", "price": price})
+        assert r.status_code == 400 and len(rows(app, "products")) == 1
+    assert b"Tick Free if it costs nothing" in admin.post("/products", data={"name": "Cups", "price": "0"}).data
+    for name, price in (("Cups", ""), ("Straws", "50")):
+        assert admin.post("/products", data={"name": name, "price": price, "free": "1"}).status_code == 302
+    assert [p["price"] for p in rows(app, "products")] == [300, 0, 0]
+    html = admin.get("/products").text
+    assert re.findall(r'name="free" value="(\d+)" checked', html) == ["2", "3"]
+    assert "Price: FREE" in admin.get("/activity").text
+
+
+def test_product_becomes_free_and_back(app, admin):
+    _add(admin)
+    page = {"id": "1", "name": "Gulaman", "active": "1"}
+    assert admin.post("/products/save", data={**page, "price": "0"}).status_code == 400
+    assert admin.post("/products/save", data={**page, "price": "300", "free": "1"}).status_code == 302
+    assert rows(app, "products")[0]["price"] == 0
+    assert "Price: ₱300.00 → FREE" in admin.get("/activity").text
+    assert rows(app)[0]["total"] == 600                                   # the order from before keeps its price
+    r = admin.post("/products/save", data={**page, "name": "", "price": "0.00", "free": "1"})
+    assert r.status_code == 400 and 'name="free" value="1" checked' in r.text        # the tick is kept after an error
+    assert admin.post("/products/save", data={**page, "price": "310"}).status_code == 302
+    assert rows(app, "products")[0]["price"] == 310
+
+
+def test_order_with_a_free_product(app, admin):
+    assert admin.post("/products", data={"name": "Cups", "free": "1"}).status_code == 302
+    _add(admin, product_id=["1", "2"], qty=["2", "20"], price=["300", "0"])
+    assert rows(app)[0]["total"] == 600
+    html = admin.get("/orders/1").text
+    assert "20 × Cups</dt><dd>FREE</dd>" in re.sub(r"\s+</dt>", "</dt>", html)
+    # editing keeps it free, also when the product has a price by now
+    admin.post("/products/save", data={"id": "2", "name": "Cups", "price": "5", "active": "2"})
+    edit = {**ORDER, "product_id": ["1", "2"], "qty": ["2", "10"], "price": ["300", "0"]}
+    assert admin.post("/orders/1/edit", data=edit).status_code == 302
+    assert rows(app)[0]["total"] == 600 and rows(app, "order_items")[-1]["unit_price"] == 0
+
+
+@pytest.mark.parametrize("name", ["123", "...", "0917 123 4567", "-", "٣٤"])
+def test_names_need_a_letter(app, admin, name):
+    assert admin.post("/orders/new", data={**ORDER, "customer_name": name}).status_code == 400
+    assert admin.post("/products", data={"name": name, "price": "50"}).status_code == 400
+    assert rows(app) == [] and len(rows(app, "products")) == 1
+
+
+@pytest.mark.parametrize("name", ["Ñ", "7-Eleven", "José 2", "李"])
+def test_names_with_a_letter_are_fine(app, admin, name):
+    assert admin.post("/orders/new", data={**ORDER, "customer_name": name}).status_code == 302
+    assert admin.post("/products", data={"name": name, "price": "50"}).status_code == 302
+
+
+def test_form_and_server_agree_on_the_dates(app, admin):
+    """The first and last day the date box allows are the first and last day the server takes."""
+    first, last = re.search(r'name="order_date" min="([\d-]+)" max="([\d-]+)"', admin.get("/orders/new").text).groups()
+    day = datetime.timedelta(days=1)
+    for date, ok in ((first, True), (last, True), (datetime.date.fromisoformat(first) - day, False),
+                     (datetime.date.fromisoformat(last) + day, False)):
+        assert admin.post("/orders/new", data={**ORDER, "order_date": str(date)}).status_code == (302 if ok else 400), date
+
+
 def test_product_rename_to_taken_name_and_missing_product(app, admin):
     add_product(admin, "Leche flan", "120")
     r = admin.post("/products/save", data={"id": "2", "name": "GULAMAN", "price": "1", "active": "2"})

@@ -10,7 +10,7 @@ test("a person logs in with their own account; turning it off or a new password 
   const login = async (pw: string) => {
     await ana.goto("/login");
     await ana.getByLabel("Username").fill("Ana.Cruz");                              // phones like capitals
-    await ana.getByLabel("Password").fill(pw);
+    await ana.getByLabel("Password", { exact: true }).fill(pw);
     await ana.getByRole("button", { name: "Log in" }).click();
   };
   const card = page.getByRole("region", { name: ANA });

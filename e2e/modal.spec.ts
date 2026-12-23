@@ -1,7 +1,7 @@
 // The order modal on the orders list, and the list itself. Orders made here are deleted again
 // (other specs compare screenshots).
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { answer, AUTH, checkPage, fillOrder } from "./helpers";
+import { answer, AUTH, checkPage, fillOrder, skipChecks } from "./helpers";
 
 const NAME = "Modal check";
 const MASK = [".modal-body dd.muted"];              // when it was made
@@ -127,6 +127,7 @@ test.describe("admin", () => {
     await ways.X();
     await openEdit(page);                                                      // typed text shown again after a mistake
     await modal(page).locator('[name="down_payment"]').fill("5000");
+    await skipChecks(page);
     await save(page).click();
     await expect(modal(page).locator(".flash")).toBeVisible();
     await ways.X();
@@ -186,11 +187,13 @@ test.describe("admin", () => {
     await openEdit(page);
     await modal(page).locator('[name="note"]').fill("typed before the mistake");
     await modal(page).locator('[name="down_payment"]').fill("5000");
+    await skipChecks(page);
     await save(page).click();
     await expect(modal(page).locator(".flash")).toContainText("Down payment is more than price + delivery fee.");
     await expect(modal(page)).not.toHaveAttribute("aria-busy");                    // not greyed out as if still saving
     await expect(modal(page).locator('[name="note"]')).toHaveValue("typed before the mistake");
     await expect(modal(page).locator('[name="down_payment"]')).toHaveValue("5000");
+    await skipChecks(page);
     await modal(page).locator('[name="down_payment"]').fill("50");                // and it can be put right
     await save(page).click();
     await expect(row(page)).toContainText("₱50.00");
@@ -275,6 +278,7 @@ test.describe("admin", () => {
     await page.keyboard.press("Escape");
     await answer(page, false);
     await modal(page).locator('[name="down_payment"]').fill("5000");
+    await skipChecks(page);
     await modal(page).getByRole("button", { name: "Add order" }).click();                          // a mistake stays in the modal
     await expect(modal(page).locator(".flash")).toContainText("Down payment is more than");
     await modal(page).locator('[name="down_payment"]').fill("0");
@@ -396,12 +400,14 @@ test.describe("admin", () => {
     await create(page);
     await openEdit(page);
     await modal(page).locator('[name="down_payment"]').fill("5000");
+    await skipChecks(page);
     await slowSaves(page);
     await save(page).click();
     await page.keyboard.press("Escape");
     await expect(modal(page)).toBeHidden();
     await expect(modal(page).locator(".flash")).toBeVisible();
     await expect(modal(page).locator('[name="down_payment"]')).toHaveValue("5000");
+    await skipChecks(page);
     await expect(modal(page)).not.toHaveAttribute("aria-busy");
   });
 
@@ -460,6 +466,7 @@ test.describe("admin", () => {
     await openEdit(page);
     await expect(modal(page).locator('[name="customer_name"]')).toHaveValue(text);
     await modal(page).locator('[name="down_payment"]').fill("5000");           // shown again after a mistake
+    await skipChecks(page);
     await save(page).click();
     await expect(modal(page).locator(".flash")).toBeVisible();
     await expect(page.locator('img[src="x"], main script')).toHaveCount(0);

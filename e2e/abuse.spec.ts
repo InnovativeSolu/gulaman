@@ -1,7 +1,7 @@
 // What someone would try by hand before launch: double clicks, stale tabs, expired sessions,
 // Back after logout, hostile text. Orders made here are deleted again (other specs compare screenshots).
 import { test, expect, type Page } from "@playwright/test";
-import { AUTH, fillOrder, login } from "./helpers";
+import { AUTH, fillOrder, login, skipChecks } from "./helpers";
 
 const SAVE = 'form.order button[type="submit"]';
 const NAME = "Abuse check";
@@ -80,6 +80,7 @@ test.describe("admin", () => {
   test("a mistake in a new order is shown and the form still works", async ({ page }) => {
     await fillNew(page);
     await page.fill('[name="down_payment"]', "5000");
+    await skipChecks(page);
     await page.click(SAVE);
     await expect(page.locator("main > .flash")).toContainText("Down payment is more than price + delivery fee.");
     await page.fill('[name="down_payment"]', "20");

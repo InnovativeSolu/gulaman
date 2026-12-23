@@ -13,7 +13,7 @@
     {% if changed %}<dt>Last change</dt><dd class="muted">{{ changed['at']|stamp }} by {{ changed['who'] }}</dd>{% endif %}
   </dl>
   <dl class="sums">
-    {% for ln in lines %}<dt>{{ '{:,}'.format(ln['qty']) }} × {{ ln['product_name'] }} <span class="muted">at {{ ln['unit_price']|peso }}</span></dt><dd>{{ (ln['qty'] * ln['unit_price'])|peso }}</dd>
+    {% for ln in lines %}<dt>{{ '{:,}'.format(ln['qty']) }} × {{ ln['product_name'] }} {% if ln['unit_price'] %}<span class="muted">at {{ ln['unit_price']|peso }}</span>{% endif %}</dt><dd>{{ (ln['qty'] * ln['unit_price'])|price }}</dd>
     {% else %}<dt>{{ o['items'] }}</dt><dd>{{ o['total']|peso }}</dd>
     {% endfor %}
     <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso if o['delivery_fee'] else 'FREE' }}</dd>

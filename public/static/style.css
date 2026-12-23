@@ -167,6 +167,19 @@ button.linklike:hover{background:var(--hover);filter:none}
 /* controls that only work with JavaScript */
 html:not(.js) .js-only{display:none}
 .hint{color:var(--muted);font-size:.8125rem}
+/* what is wrong, under the box */
+.error{display:block;margin-top:4px;color:var(--danger);font-size:.8125rem;font-weight:600;line-height:1.35}
+[aria-invalid]{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+/* the other boxes in the row stay level: 33px = the line of text above a box */
+.line:has(.error),.product:has(.error){align-items:start}
+.line:has(.error) .line-remove,.product:has(.error) .check,.product:has(.error) button{margin-top:33px}
+/* login: the eye in the password box */
+label[for]{margin-bottom:0}
+.secret{position:relative;margin-bottom:12px}
+.secret input{padding-right:52px}
+.card.narrow .eye{position:absolute;top:0;right:0;width:48px;height:100%;margin:0;padding:0;border:0;border-radius:10px;background:none;color:var(--muted)}
+.eye[aria-pressed=true]{color:var(--ink)}
+.eye[aria-pressed=true] .slash{display:none}
 /* order form: product rows */
 fieldset{border:1px solid var(--control);border-radius:12px;padding:4px 16px 16px;margin:16px 0;min-width:0}
 legend{padding:0 8px;color:var(--muted);font-size:.875rem}
@@ -184,11 +197,11 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 .sums .bal{padding-top:8px;border-top:1px solid var(--line);margin-top:4px}
 .sums dt.bal{margin-right:-16px}
 /* products page */
-.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
+.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
 .product label{margin:8px 0}
 .product button{margin-bottom:8px}
 .product.off,.account.off{background:var(--empty);border-style:dashed}
-@media (min-width:601px){.product:not(.item){grid-template-columns:minmax(0,1fr) 128px auto}}
+.product:not(.item){grid-template-columns:minmax(0,1fr) 128px auto auto}
 .gone{margin-top:24px;padding:16px}
 .gone ul{list-style:none;margin:0;padding:0}
 .gone li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
@@ -196,13 +209,16 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 .check{display:flex;align-items:center;gap:8px;min-height:44px}
 .check input{flex:none;width:20px;min-height:44px;margin:0;accent-color:var(--accent)}
 @media (max-width:600px){
-  .line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+  .line{grid-template-columns:minmax(0,3fr) minmax(0,4fr) 44px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
   .line-product{grid-column:1/-1}
   .line input{padding-inline:8px}
-  .product{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-  .product label:first-of-type{grid-column:1/-1}
-  .product.item{grid-template-columns:minmax(0,1fr) auto}
-  .product.item label:first-of-type{grid-column:1}
+}
+@media (max-width:760px){
+  /* name and Delete, price and Free, then the rest on its own row */
+  .product,.product:not(.item){grid-template-columns:minmax(0,1fr) auto}
+  .product:not(.item) label:first-of-type,.product:not(.item) button,.product .active{grid-column:1/-1}
+  .product .active,.product:not(.item):has(.error) button{margin-top:0}
+  .product:has(.error) .active{margin-top:0}
   .product.item button{grid-area:1/2}
 }
 @media (max-width:600px){

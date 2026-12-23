@@ -151,7 +151,7 @@ def test_changing_one_password_keeps_the_other_role_logged_in(app, viewer, monke
     assert c.get("/orders").status_code == 200
 
 
-HOSTILE = ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "{{7*7}}", "'; DROP TABLE orders; --"]
+HOSTILE = ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "Ana {{7*7}}", "'; DROP TABLE orders; --"]
 
 
 @pytest.mark.parametrize("text", HOSTILE)

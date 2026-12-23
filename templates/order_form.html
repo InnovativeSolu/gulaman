@@ -8,7 +8,7 @@
     </select>
   </label>
   <label class="line-qty">Quantity* <input type="number" inputmode="numeric" step="1" min="1" max="10000" name="qty" value="{{ line['qty'] }}" required></label>
-  <label class="line-price">Price each ₱{{ '*' if new }} <input type="number" inputmode="decimal" step="0.01" min="0" name="price" value="{{ line['unit_price'] }}" {{ 'required' if new else 'readonly' }}></label>
+  <label class="line-price">Price each ₱{{ '*' if new }} <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ line['unit_price'] }}" {{ 'required' if new else 'readonly' }}></label>
   <button type="button" class="btn line-remove js-only" data-remove-line aria-label="Remove this product">&times;</button>
 </div>
 {% endmacro %}
@@ -23,7 +23,7 @@
     <label>Contact number* <input name="contact" type="tel" inputmode="tel" autocomplete="off" maxlength="25" pattern="09[0-9]{2} ?[0-9]{3} ?[0-9]{4}" title="11-digit mobile number, e.g. 0917 434 9999" value="{{ o['contact'] or '' }}" required></label>
     <label>Delivery address <textarea name="address" rows="2" maxlength="300">{{ o['address'] or '' }}</textarea></label>
     <div class="row">
-      <label>Date* <input type="date" name="order_date" value="{{ o['order_date'] or '' }}" required></label>
+      <label>Date* <input type="date" name="order_date" min="{{ days[0] }}" max="{{ days[1] }}" value="{{ o['order_date'] or '' }}" required></label>
       <label>Delivery time <input type="time" name="order_time" value="{{ o['order_time'] or '' }}"></label>
     </div>
     <fieldset class="lines">
@@ -38,8 +38,8 @@
       {% if not new %}<p class="hint">Prices can't be changed once the order is made.</p>{% endif %}
     </fieldset>
     <div class="row">
-      <label>Delivery fee ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="delivery_fee" value="{{ o['delivery_fee'] if o['delivery_fee'] is not none else '' }}" required><span class="hint">0 = free</span></label>
-      <label>Down payment ₱* <input type="number" inputmode="decimal" step="0.01" min="0" name="down_payment" value="{{ o['down_payment'] if o['down_payment'] is not none else '' }}" required><span class="hint">0 = none yet</span></label>
+      <label>Delivery fee ₱* <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="delivery_fee" value="{{ o['delivery_fee'] if o['delivery_fee'] is not none else '' }}" required><span class="hint">0 = free</span></label>
+      <label>Down payment ₱* <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="down_payment" value="{{ o['down_payment'] if o['down_payment'] is not none else '' }}" required><span class="hint">0 = none yet</span></label>
     </div>
     {# app.js puts a line per product above the delivery fee #}
     <dl class="sums js-only" data-old-price="{{ before_products['total'] if before_products else 0 }}" data-old-items="{{ before_products['items'] if before_products }}">

@@ -31,6 +31,11 @@ export async function answer(page: Page, yes: boolean) {
   return text;
 }
 
+/** Lets the order form send something wrong, to see what the server says and how that is shown. */
+export async function skipChecks(page: Page) {
+  await page.locator("form.order").evaluate((f: HTMLFormElement) => { f.noValidate = true; });
+}
+
 /** The parts of the order form that every order needs. */
 export async function fillOrder(page: Page | Locator, name: string, price: string) {
   await page.locator('[name="customer_name"]').fill(name);

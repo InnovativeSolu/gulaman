@@ -493,6 +493,11 @@ def peso(v):
         return "₱0.00"
 app.jinja_env.filters["peso"] = peso
 
+def price_word(v):
+    """A product's price. 0 = given away."""
+    return peso(v) if v else "FREE"
+app.jinja_env.filters["price"] = price_word
+
 # Stored as ISO text, shown as 12/22/2026 and 5:00 PM. Old or odd values are shown as they are.
 def _shown(parse, fmt):
     def show(v):
@@ -521,8 +526,17 @@ MAX_LINES = 50
 def parse_amount(raw, label, errors):
     if AMOUNT.fullmatch(raw) and Decimal(raw) <= MAX_AMOUNT:
         return Decimal(raw)
-    errors.append(f"{label} must be a number from 0 to {MAX_AMOUNT:,}.")
+    errors.append(f"{label} must be a number from 0 to {MAX_AMOUNT:,}, with at most 2 decimals.")
     return None
+
+def has_letter(name):
+    """A name of only digits or signs is a slip: a number typed in the wrong box."""
+    return any(c.isalpha() for c in name)
+
+def day_limits():
+    """First and last delivery date that make sense. Outside them the year is a typing mistake."""
+    year = local_today().year
+    return f"{year - 5}-01-01", f"{year + 2}-12-31"
 
 def parse_mobile(raw):
     """'+63 917-434-9999' or '09174349999' -> '0917 434 9999'. None if not an 11-digit mobile number."""
@@ -562,7 +576,7 @@ def form_lines(editing, old_lines, errors):
             if price is None:
                 price = allowed[0]
                 if t["unit_price"]:
-                    errors.append(f"The price of {p['name']} is {peso(price)} and can't be changed here. "
+                    errors.append(f"The price of {p['name']} is {price_word(price)} and can't be changed here. "
                                   "Check the total, then save again.")
             t["unit_price"] = f"{price:.2f}"
         else:
@@ -587,6 +601,8 @@ def form_order(old=None, old_lines=()):
     errors = []
     if not (d["customer_name"] and d["order_date"]):
         errors.append("Customer and date are required.")
+    if d["customer_name"] and not has_letter(d["customer_name"]):
+        errors.append("Customer name must have at least one letter.")
     for k, n in LIMITS.items():
         if len(d[k]) > n:
             errors.append(f"{LIMIT_NAMES[k]} is too long (max {n} characters).")
@@ -596,10 +612,10 @@ def form_order(old=None, old_lines=()):
     else:
         errors.append("Contact number must be an 11-digit mobile number, e.g. 0917 434 9999.")
     if d["order_date"]:
-        this_year = local_today().year
+        first, last = day_limits()
         try:
             day = datetime.date.fromisoformat(d["order_date"])
-            if not (this_year - 5 <= day.year <= this_year + 2):
+            if not first <= day.isoformat() <= last:
                 errors.append(f"Date {mdy(day.isoformat())} looks wrong — check the year.")
             d["order_date"] = day.isoformat()
         except ValueError:
@@ -831,7 +847,7 @@ def show_form(o, lines, old=None, old_lines=(), **hidden):
         lines = [{"product_id": only["id"] if only else "", "qty": 1,
                   "unit_price": only["price"] if only else ""}]
     return render_template("order_form.html", o=o, lines=lines, products=products, statuses=STATUSES,
-                           new=old is None, before_products=before_products, **hidden)
+                           new=old is None, before_products=before_products, days=day_limits(), **hidden)
 
 @app.route("/orders/<int:oid>")
 @login_required
@@ -974,15 +990,20 @@ def order_restore(oid):
     return redirect(url_for("order_detail", oid=oid))
 
 # ---------- products ----------
-PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", peso), ("active", "Can be ordered", yes_no)]
+PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", price_word), ("active", "Can be ordered", yes_no)]
 
-def clean_product(name, raw_price, errors):
+def clean_product(name, raw_price, free, errors):
+    """free = the Free box is ticked: the price is 0, whatever the price box says."""
     name = " ".join(name.split())
     if not 1 <= len(name) <= 60:
         errors.append("Product name is required (max 60 characters).")
+    elif not has_letter(name):
+        errors.append(f"Product name {name} must have at least one letter.")
+    if free:
+        return name, Decimal(0)
     price = parse_amount(raw_price.strip(), f"Price of {name[:60] or 'the product'}", errors)
     if price == 0:
-        errors.append(f"Price of {name[:60] or 'the product'} must be more than 0.")
+        errors.append(f"Price of {name[:60] or 'the product'} is 0. Tick Free if it costs nothing.")
     return name, price
 
 def product_code(p):
@@ -1004,7 +1025,7 @@ def products_page(errors=(), new=None, rows=None, status=400):
         rows = db().execute("SELECT * FROM products WHERE deleted_at IS NULL "
                             "ORDER BY active DESC, lower(name) LIMIT %s OFFSET %s",
                             (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
-        rows = [{**p, "was": product_code(p)} for p in rows]
+        rows = [{**p, "was": product_code(p), "free": not p["price"]} for p in rows]
     return (render_template("products.html", products=rows, new=new or {}, unsaved=typed, page=page, last=last,
                             gone=gone, gone_page=gone_page, gone_last=gone_last),
             status if errors else 200)
@@ -1016,11 +1037,11 @@ def products():
     if request.method == "GET":
         return products_page()
     errors = []
-    name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), errors)
+    name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), "free" in request.form, errors)
     if not errors:
         try:
             row = db().execute("INSERT INTO products (name, price) VALUES (%s, %s) RETURNING id", (name, price)).fetchone()
-            log("created", "product", row["id"], name, [f"Price: {peso(price)}"])
+            log("created", "product", row["id"], name, [f"Price: {price_word(price)}"])
             db().commit()
         except psycopg.errors.UniqueViolation:
             db().rollback()
@@ -1038,13 +1059,13 @@ def products():
 def products_save():
     """Save every product on the page at once: all of them, or none if one is wrong."""
     f = request.form
-    shown = f.getlist("active")
-    typed = [{"id": i, "name": n, "price": p, "active": i in shown, "was": w} for i, n, p, w in
+    shown, free = f.getlist("active"), f.getlist("free")
+    typed = [{"id": i, "name": n, "price": p, "active": i in shown, "free": i in free, "was": w} for i, n, p, w in
              zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), f.getlist("was"), fillvalue="")]
     if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
         abort(400)
     errors, status = [], 400
-    clean = [(*clean_product(t["name"], t["price"], errors), t["active"], int(t["id"])) for t in typed]
+    clean = [(*clean_product(t["name"], t["price"], t["free"], errors), t["active"], int(t["id"])) for t in typed]
     if not errors:
         try:
             saved = {p["id"]: p for p in db().execute(
@@ -1054,7 +1075,7 @@ def products_save():
                 now = {"name": name, "price": price, "active": active}
                 if t["was"] == product_code(now):              # not touched here: keep what others made of it
                     if p := saved.get(pid):
-                        t.update(name=p["name"], price=p["price"], active=p["active"], was=product_code(p))
+                        t.update(name=p["name"], price=p["price"], free=not p["price"], active=p["active"], was=product_code(p))
                     continue
                 if pid not in saved:
                     abort(404)
@@ -1062,7 +1083,7 @@ def products_save():
                 if t["was"] and product_code(p) not in (t["was"], product_code(now)):
                     t["was"], status = product_code(p), 409
                     errors.append(f"Not saved: someone else changed {p['name']} while you had this page open. It is now "
-                                  f"{peso(p['price'])}, {'can' if p['active'] else 'can not'} be ordered. What you typed is "
+                                  f"{price_word(p['price'])}, {'can' if p['active'] else 'can not'} be ordered. What you typed is "
                                   "still here. Saving again replaces their change.")
                     continue
                 if changes := before_after(saved[pid], now, PRODUCT_FIELDS):

@@ -162,6 +162,123 @@ document.addEventListener("beforeinput", function (e) {
   if (e.target.type === "number" && e.data && /[^0-9.,]/.test(e.data)) e.preventDefault();
 });
 
+// Products: a free one costs 0, so its price box is locked. Unticked, the price from before comes back.
+function lockPrices() {
+  document.querySelectorAll('[name="free"]').forEach(function (tick) {
+    tick.closest(".product").querySelector('[name="price"]').readOnly = tick.checked;
+  });
+}
+window.addEventListener("pageshow", lockPrices);       // also after Back, when the browser puts the ticks back
+document.addEventListener("change", function (e) {
+  var tick = e.target;
+  if (tick.name !== "free") return;
+  var box = tick.closest(".product").querySelector('[name="price"]');
+  if (tick.checked) { tick.before = box.value; box.value = "0.00"; }
+  else box.value = Number(tick.before) ? tick.before : "";
+  lockPrices();
+  if (!tick.checked && !box.value) box.focus();
+});
+
+// What is wrong with a box is said under it, in the app's own look instead of the browser's pop-up.
+// Said when leaving the box, or on saving. Convenience only; the server checks everything again.
+var EMPTY = {
+  customer_name: "Type the customer's name.", contact: "Type the contact number.", order_date: "Choose a date.",
+  product_id: "Choose a product.", qty: "Type how many.", price: "Type a price.",
+  delivery_fee: "Type the delivery fee, or 0 if it's free.", down_payment: "Type the down payment, or 0 if there is none yet.",
+  name: "Type the product's name.", username: "Type the username.", password: "Type the password."
+};
+function wrong(f) {
+  var v = f.validity, date = f.type === "date";
+  if (!v || v.valid) return "";
+  if (v.badInput) return date ? "This date is not complete or doesn't exist." : f.type === "time" ? "This time is not complete." : "Type a number, like 150 or 99.50.";
+  if (v.valueMissing) return f.name === "price" && f.closest(".product") ? "Type a price, or tick Free." : EMPTY[f.name] || "Fill this in.";
+  if (v.tooShort) return "Too short: at least " + f.minLength + " characters.";
+  if (v.patternMismatch) return f.type === "tel" ? "Type all 11 digits, like 0917 434 9999." : f.title + ".";
+  if (v.rangeUnderflow) return date ? "Too long ago. Check the year." : "At least " + f.min + ".";
+  if (v.rangeOverflow) return date ? "Too far ahead. Check the year." : "At most " + Number(f.max).toLocaleString("en-US") + ".";
+  if (v.stepMismatch) return f.name === "qty" ? "Whole numbers only." : "At most 2 decimals, like 99.50.";
+  return f.validationMessage;                          // set by rules() below
+}
+// What HTML can't say by itself.
+function rules(form) {
+  form.querySelectorAll("input").forEach(function (f) {
+    var t = f.value, says = "";
+    if (f.name === "customer_name" || (f.name === "name" && f.closest(".product")))
+      says = t && !t.trim() ? EMPTY[f.name] : t && !/\p{L}/u.test(t) ? "Use at least one letter." : "";
+    else if (f.name === "price" && f.closest(".product")) says = t && !Number(t) ? "Tick Free if it costs nothing." : "";
+    else if (f.name === "password" && f.minLength > 0)          // a new password, not the login
+      says = t !== t.trim() ? "It can't start or end with a space." :
+        t && (/^[0-9]+$/.test(t) || new Set(t).size < 5) ? "Too easy to guess. Use letters too, or a few words." : "";
+    else return;
+    f.setCustomValidity(says);
+  });
+}
+var errors = 0;
+function complain(f) {
+  var text = wrong(f), spot = f.closest(".secret") || f, says = spot.nextElementSibling;
+  if (!says || !says.matches(".error")) says = null;
+  if (!text) {
+    if (says) says.remove();
+    f.removeAttribute("aria-invalid");
+    f.removeAttribute("aria-describedby");
+    return;
+  }
+  if (!says) {
+    says = document.createElement("span");
+    says.className = "error";
+    says.id = "error" + (++errors);
+    says.setAttribute("aria-hidden", "true");          // read as the box's description, not as part of its name
+    spot.after(says);
+  }
+  if (says.textContent !== text) says.textContent = text;
+  f.setAttribute("aria-invalid", "true");
+  f.setAttribute("aria-describedby", says.id);
+}
+function recheck(form) {
+  rules(form);
+  form.querySelectorAll("[aria-invalid]").forEach(complain);
+}
+["input", "change"].forEach(function (type) {
+  document.addEventListener(type, function (e) { if (e.target.form) recheck(e.target.form); });
+});
+var pressing = false, firstWrong = null;
+document.addEventListener("pointerdown", function () { pressing = true; }, true);
+["pointerup", "pointercancel"].forEach(function (type) {
+  document.addEventListener(type, function () { pressing = false; }, true);
+});
+document.addEventListener("focusout", function (e) {
+  var f = e.target;
+  if (!f.form || f.form.method !== "post" || !f.validity) return;
+  function say() {
+    // An empty box is only a mistake once you save.
+    if (f.isConnected && (f.value || f.validity.badInput)) complain(f);
+  }
+  // The message moves what is below it. Not while a button is being pressed, or the tap would miss it.
+  if (pressing) document.addEventListener("pointerup", function () { setTimeout(say, 50); }, { once: true });
+  else say();
+});
+document.addEventListener("invalid", function (e) {     // on saving, for each wrong box from the top
+  e.preventDefault();                                  // no pop-up from the browser
+  complain(e.target);
+  if (firstWrong) return;
+  firstWrong = e.target;
+  firstWrong.focus();
+  setTimeout(function () { firstWrong = null; });
+}, true);
+
+// Login: the eye shows the password while typing. Hidden again on sending.
+(function () {
+  var eye = document.querySelector(".eye");
+  if (!eye) return;
+  var box = eye.parentNode.querySelector("input");
+  function show(on) {
+    box.type = on ? "text" : "password";
+    eye.setAttribute("aria-pressed", on);
+  }
+  eye.addEventListener("click", function () { show(box.type === "password"); });
+  box.form.addEventListener("submit", function () { show(false); });
+})();
+
 document.documentElement.classList.add("js");
 
 // Order form: product rows, prices filled in from the product, and the running total.
@@ -178,26 +295,29 @@ function setUpOrderForm(form) {
   function update() {
     var price = 0, fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
     sums.querySelectorAll(".product-sum").forEach(function (e) { e.remove(); });
-    function line(name, each, amount) {
+    function line(name, each, amount, free) {
       var dt = document.createElement("dt"), dd = document.createElement("dd"), small = document.createElement("span");
       dt.className = dd.className = "product-sum";
       small.className = "muted";
       small.textContent = each;
       dt.append(name + " ", small);
-      dd.textContent = peso(amount);
+      dd.textContent = free ? "FREE" : peso(amount);
       sums.insertBefore(dt, form.querySelector("#fee-line"));
       sums.insertBefore(dd, form.querySelector("#fee-line"));
       price += amount;
     }
     rows.querySelectorAll(".line").forEach(function (r) {
-      var product = r.querySelector("select"), each = cents(r.querySelector('[name="price"]').value);
+      var product = r.querySelector("select"), box = r.querySelector('[name="price"]'), each = cents(box.value);
       if (product.value)
-        line(quantity(r).toLocaleString("en-US") + " × " + product.selectedOptions[0].text, "at " + peso(each), each * quantity(r));
+        line(quantity(r).toLocaleString("en-US") + " × " + product.selectedOptions[0].text, each ? "at " + peso(each) : "", each * quantity(r), !!box.value && !each);
     });
     if (!sums.querySelector(".product-sum") && sums.dataset.oldItems) line(sums.dataset.oldItems, "", cents(sums.dataset.oldPrice));
     form.querySelector("#sum-fee").textContent = fee ? peso(fee) : "FREE";
     form.querySelector("#sum-down").textContent = (down ? "− " : "") + peso(down);
     form.querySelector("#sum-total").textContent = peso(price + fee - down);
+    form.elements.down_payment.setCustomValidity(sums.querySelector(".product-sum") && down > price + fee ?
+      "More than the price + delivery fee (" + peso(price + fee) + ")." : "");
+    recheck(form);
   }
   // A product that is already in the order: add to the quantity there instead of keeping two rows.
   function merge(row) {
