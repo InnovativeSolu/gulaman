@@ -1062,6 +1062,17 @@ def test_security_headers(admin):
     assert h["X-Frame-Options"] == "DENY" and h["X-Content-Type-Options"] == "nosniff"
 
 
+def test_every_icon_and_picture_exists(app):
+    """The tab icon, phone icons and logos a page asks for are really there."""
+    client = app.app.test_client()
+    html = client.get("/login").text
+    files = set(re.findall(r'(?:href|src)="(/static/[^"]+)"', html)) | {i["src"] for i in client.get("/static/manifest.json").get_json(force=True)["icons"]}
+    assert {"/static/favicon.svg", "/static/favicon.png", "/static/icon-180.png", "/static/logo.webp"} <= files
+    for f in files:
+        r = client.get(f)
+        assert r.status_code == 200 and r.data, f
+
+
 def test_menu_marks_the_page_that_is_open(app, admin, viewer):
     _add(admin)
     oid = rows(app)[0]["id"]
