@@ -18,7 +18,7 @@
 {# the menu word of the page that is open; an order's own pages belong to Orders #}
 {% macro item(name, text) %}<a href="{{ url_for(name) }}"{% if request.endpoint == name or (name == 'orders' and request.endpoint in ('order_detail', 'order_new', 'order_edit')) %} aria-current="page"{% endif %}>{{ text }}</a>{% endmacro %}
 <header>
-  <a class="brand" href="{{ url_for('calendar_view') }}"><img src="{{ url_for('static', filename='wordmark.webp') }}" width="98" height="48" alt="Gulaman Express"></a>
+  <a class="brand" href="{{ url_for('calendar_view') }}"><img src="{{ url_for('static', filename='wordmark.webp') }}" width="92" height="48" alt="Gulaman Express"></a>
   {% if session.get('user') %}
   <nav>
     {{ item('calendar_view', 'Calendar') }}

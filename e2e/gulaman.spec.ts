@@ -86,6 +86,8 @@ test.describe("admin", () => {
     await day("January 8, 2027").click();                                                   // last day first: still a range
     await expect(page.locator(".rangetext")).toContainText("01/08/2027 – 01/22/2027");
     await expect(page.locator(".days .between")).toHaveCount(13);
+    const colour = (d: string) => day(d).evaluate(e => getComputedStyle(e).backgroundColor);
+    expect(await colour("January 8, 2027")).toBe(await colour("January 22, 2027"));          // the day under the pointer is red too
     await page.getByLabel("Status").selectOption("confirmed");
     await expect(picked).toHaveText("All products");
     await expect(page.getByLabel("Gulaman", { exact: true })).toBeHidden();                                   // a dropdown, closed at first
