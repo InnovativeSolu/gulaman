@@ -14,7 +14,29 @@ test.describe("logged out", () => {
     await page.fill('input[name="password"]', "wrong-password");
     await page.click('button[type="submit"]');
     await expect(page.locator("body")).toContainText(/wrong username or password/i);
+    await holdMessages(page);
     await checkPage(page, info, "login-error");
+  });
+  test("a wrong login is said at the top right of the screen, in red, for 3 seconds", async ({ page }) => {
+    await page.goto("/login");
+    const said = page.locator("main > .flash"), form = page.locator(".card");
+    const before = (await form.boundingBox())!;
+    const wrong = async () => {
+      await page.fill('input[name="username"]', `nobody ${test.info().project.name}`);
+      await page.fill('input[name="password"]', "wrong-password");
+      await page.click('button[type="submit"]');
+      await expect(said).toHaveText("Wrong username or password.");
+    };
+    await wrong();
+    await expect(said).toHaveCSS("position", "fixed");
+    await expect(said).toHaveClass(/bad/);
+    const b = (await said.boundingBox())!, wide = page.viewportSize()!.width;
+    expect(Math.round(wide - b.x - b.width)).toBe(16);
+    expect((await form.boundingBox())!.y).toBeCloseTo(before.y, 0);            // the form does not move
+    await expect(said).toHaveCount(0, { timeout: 4500 });
+    await wrong();
+    await page.getByRole("button", { name: "Close message" }).click();
+    await expect(said).toHaveCount(0, { timeout: 500 });
   });
   test("the eye shows the password, and it is hidden again on sending", async ({ page }) => {
     await page.goto("/login");
@@ -109,13 +131,6 @@ test.describe("admin", () => {
     await box("qty").fill("3");                                       // right because another box changed
     await expect(page.locator(".error")).toHaveCount(0);
     await box("qty").fill("2");
-    await box("down_payment").fill("600");
-    await box("discount").fill("50.01");                              // a discount leaves less to pay
-    await save.click();
-    await expect(error("down_payment")).toHaveText("More than the price − discount + delivery fee (₱599.99).");
-    await box("discount").fill("600.01");
-    await save.click();
-    await expect(error("discount")).toHaveText("More than the products cost (₱600.00).");
     expect(sent).toBe(0);                                             // nothing wrong ever left the page
   });
 
@@ -608,12 +623,57 @@ test.describe("admin", () => {
     await page.mouse.move(...await at(8));
     await expect(says).toHaveText("01/08/2027: ₱0.00, 0 orders");                        // two orders, not delivered yet
     await page.mouse.move(...await at(22));
-    await expect(says).toHaveText("01/22/2027: ₱10,300.00, 1 order");                    // after a discount of 500
+    await expect(says).toHaveText("01/22/2027: ₱10,800.00, 1 order");
     await expect(plot.locator("g.on")).toHaveCount(1);
     const mark = (await plot.locator("g.on .mark").boundingBox())!, [x] = await at(22);
     expect(Math.abs(mark.x + mark.width / 2 - x)).toBeLessThan(2);                       // the bar is where one points
     await page.mouse.move(5, 5);
     await expect(says).toHaveText("Tap a bar to see its amount.");
+  });
+
+  test("every page fits every phone and tablet, and an iPhone does not zoom in on a box", async ({ page, browser }, info) => {
+    test.skip(info.project.name !== "chromium-phone-light", "sets its own sizes: once is enough");
+    test.setTimeout(120_000);
+    const widths = [320, 360, 375, 390, 412, 430, 600, 744, 768, 820, 1024, 1180];
+    const fits = async (p: typeof page, name: string) => {
+      for (const width of widths) {
+        await p.setViewportSize({ width, height: 800 });
+        const wrong = await p.evaluate(() => {
+          const wide = document.documentElement.clientWidth, seen = (e: Element) => e.checkVisibility() && e.getBoundingClientRect().width > 0;
+          const all = [...document.querySelectorAll("main *, dialog[open] *")].filter(seen), found: string[] = [];
+          if (document.documentElement.scrollWidth > wide) found.push("scrolls sideways");
+          const open = document.querySelector("dialog[open]");
+          if (open && open.scrollWidth > open.clientWidth) found.push("the pop-up scrolls sideways");
+          for (const e of all) {
+            const r = e.getBoundingClientRect(), what = `${e.tagName} ${(e as HTMLInputElement).name || e.className}`;
+            if (!e.closest("svg, .unseen") && (r.right > wide + 1 || r.left < -1)) found.push(`${what} is outside`);
+            if (!e.matches("input, select, textarea") || e.matches("[type=checkbox], [type=radio]")) continue;
+            if (parseFloat(getComputedStyle(e).fontSize) < 16) found.push(`${what} has text under 16px`);      // the iPhone's limit
+            if (e.matches("[type=date], [type=time]") && getComputedStyle(e).appearance !== "none") found.push(`${what} has the phone's own size`);
+          }
+          return found;
+        });
+        expect(wrong, `${name} at ${width}px`).toEqual([]);
+      }
+    };
+    const out = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const login = await out.newPage();
+    await login.goto("/login");
+    await fits(login, "login");
+    await out.close();
+    for (const path of ["/calendar?day=2027-01-08", "/orders", "/orders/new", "/orders/1", "/orders/1/edit", "/products", "/analytics?year=2027&month=1", "/accounts", "/activity"]) {
+      await page.goto(path);
+      if (path === "/orders") await page.locator(".filterbox > summary").click();
+      await expect(page.locator("main")).toBeVisible();
+      await fits(page, path);
+    }
+    await page.goto("/orders?q=Ana");
+    await page.getByRole("link", { name: "Ana Reyes" }).first().click();
+    await expect(page.locator("dialog[open]")).toContainText("Ana Reyes");
+    await fits(page, "an order in the pop-up");
+    await page.locator("dialog[open]").getByRole("link", { name: /edit/i }).click();
+    await expect(page.locator("dialog[open] form.order")).toBeVisible();
+    await fits(page, "the edit form in the pop-up");
   });
 
   test("the browser offers to install the app", async ({ page }) => {
@@ -641,9 +701,9 @@ test.describe("admin", () => {
 
   test("money fields ignore letters and signs while typing", async ({ page }) => {
     await page.goto("/orders/new");
-    for (const name of ["price", "discount", "delivery_fee", "down_payment"]) {
+    for (const name of ["price", "delivery_fee", "down_payment"]) {
       const field = page.locator(`[name="${name}"]`);
-      if (name === "price" || name === "discount") await field.fill("");
+      if (name === "price") await field.fill("");
       else { await expect(field, name).toHaveValue("0"); await (page.viewportSize()!.width < 600 ? field.tap() : field.click()); }                // the 0 is replaced, not added to
       await field.pressSequentially("-1e5a00.5+0");
       await expect(field, name).toHaveValue("1500.50");
@@ -651,7 +711,7 @@ test.describe("admin", () => {
   });
 
   test("product rows: price fills in, total follows, saved the same", async ({ page }) => {
-    const total = page.locator("#sum-total"), sums = page.locator(".sums dd");
+    const total = page.locator("#sum-total"), sums = page.locator(".sums dd:visible");
     const name = `Rows ${test.info().project.name}`;
     await page.goto("/orders/new?date=2027-01-15");
     await expect(page.locator('[name="product_id"] option')).toHaveText(["Choose a product", "Gulaman", "Leche flan", "Sago (summer only)"]);
@@ -665,18 +725,16 @@ test.describe("admin", () => {
     await page.locator('[name="qty"]').nth(1).fill("3");
     await page.fill('[name="delivery_fee"]', "50");
     await page.fill('[name="down_payment"]', "200");
-    await expect(page.locator("#sum-discount")).toBeHidden();                  // no discount, no line for it
-    await page.getByLabel("Special discount").fill("100.30");
-    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "− ₱100.30", "₱50.00", "− ₱200.00", "₱950.00"]);
-    await expect(total).toHaveText("₱950.00");
+    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
+    await expect(total).toHaveText("₱1,050.30");
     await page.getByRole("button", { name: /add another product/i }).click();
     await page.getByRole("button", { name: /remove this product/i }).last().click();
     await expect(page.locator(".line")).toHaveCount(2);
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("main > .flash")).toContainText("Order added.");
     await page.goto(await orderPage(page, name));
-    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "− ₱100.30", "₱50.00", "− ₱200.00", "₱950.00"]);
-    await expect(page.locator("dd.bal")).toHaveText("₱950.00");                // the server's own sum
+    await expect(sums).toHaveText(["₱1,200.00", "₱0.30", "₱50.00", "− ₱200.00", "₱1,050.30"]);
+    await expect(page.locator("dd.bal")).toHaveText("₱1,050.30");                // the server's own sum
     tidyUp(name);
   });
 

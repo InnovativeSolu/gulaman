@@ -106,10 +106,10 @@ function problem(status) {
 }
 
 // What worked is said on the screen itself, also when the page is scrolled down, and goes away after 3 seconds.
-// It stays while someone points at it, and while the page is in the background. Red ones stay in the page.
+// It stays while someone points at it, and while the page is in the background. Red ones stay in the page, except about logging in.
 (function () {
   var top = 16;
-  document.querySelectorAll("main > .flash:not(.bad)").forEach(function (said) {
+  document.querySelectorAll("main > .flash:not(.bad), main > .flash.brief").forEach(function (said) {
     var x = document.createElement("button");
     x.type = "button"; x.setAttribute("aria-label", "Close message");
     x.addEventListener("click", function () { said.remove(); });
@@ -338,7 +338,7 @@ function setUpOrderForm(form) {
   }
   function quantity(row) { return parseInt(row.querySelector('[name="qty"]').value, 10) || 0; }
   function update() {
-    var price = 0, off = cents(form.elements.discount.value), fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
+    var price = 0, fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
     sums.querySelectorAll(".product-sum").forEach(function (e) { e.remove(); });
     function line(name, each, amount, free) {
       var dt = document.createElement("dt"), dd = document.createElement("dd"), small = document.createElement("span");
@@ -347,8 +347,8 @@ function setUpOrderForm(form) {
       small.textContent = each;
       dt.append(name + " ", small);
       dd.textContent = free ? "FREE" : peso(amount);
-      sums.insertBefore(dt, form.querySelector("#discount-line"));
-      sums.insertBefore(dd, form.querySelector("#discount-line"));
+      sums.insertBefore(dt, form.querySelector("#fee-line"));
+      sums.insertBefore(dd, form.querySelector("#fee-line"));
       price += amount;
     }
     rows.querySelectorAll(".line").forEach(function (r) {
@@ -359,13 +359,10 @@ function setUpOrderForm(form) {
     if (!sums.querySelector(".product-sum") && sums.dataset.oldItems) line(sums.dataset.oldItems, "", cents(sums.dataset.oldPrice));
     form.querySelector("#sum-fee").textContent = fee ? peso(fee) : "FREE";
     form.querySelector("#sum-down").textContent = (down ? "− " : "") + peso(down);
-    form.querySelector("#discount-line").hidden = form.querySelector("#sum-discount").hidden = !off;
-    form.querySelector("#sum-discount").textContent = "− " + peso(off);
-    form.querySelector("#sum-total").textContent = peso(price - off + fee - down);
-    var some = sums.querySelector(".product-sum"), most = price - off + fee;
-    form.elements.discount.setCustomValidity(some && off > price ? "More than the products cost (" + peso(price) + ")." : "");
-    form.elements.down_payment.setCustomValidity(some && off <= price && down > most ?
-      "More than the price " + (off ? "− discount " : "") + "+ delivery fee (" + peso(most) + ")." : "");
+    form.querySelector("#sum-total").textContent = peso(price + fee - down);
+    var some = sums.querySelector(".product-sum"), most = price + fee;
+    form.elements.down_payment.setCustomValidity(some && down > most ?
+      "More than the price + delivery fee (" + peso(most) + ")." : "");
     recheck(form);
   }
   // A product that is already in the order: add to the quantity there instead of keeping two rows.

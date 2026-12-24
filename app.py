@@ -332,7 +332,7 @@ def login():
         aid, allowed = _begin_attempt(ip, u)
         if not allowed:
             _end_attempt(aid, failed=False)
-            flash("Too many failed logins. Try again in 15 minutes.", "bad")
+            flash("Too many failed logins. Try again in 15 minutes.", "login")
             return render_template("login.html"), 429
         p = request.form.get("password", "")
         acct = find_account(u)
@@ -349,7 +349,7 @@ def login():
             session["mark"] = acct["mark"]
             return redirect(url_for("calendar_view"))
         _end_attempt(aid, failed=True)
-        flash("Wrong username or password.", "bad")
+        flash("Wrong username or password.", "login")
     return render_template("login.html")
 
 @app.route("/logout", methods=["POST"])
@@ -512,7 +512,7 @@ ampm = app.jinja_env.filters["ampm"] = _shown(datetime.time.fromisoformat, "%-I:
 app.jinja_env.filters["stamp"] = _shown(datetime.datetime.fromisoformat, "%m/%d/%Y %-I:%M %p")
 
 def order_balance(o):
-    return (o["total"] or 0) - (o["discount"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
+    return (o["total"] or 0) + (o["delivery_fee"] or 0) - (o["down_payment"] or 0)
 app.jinja_env.globals["balance"] = order_balance
 
 def status_name(status):
@@ -665,15 +665,16 @@ def form_order(old=None, old_lines=()):
             errors.append("Add at least one product.")
     products_ok = len(errors) == before
 
+    # A form opened before the special discount was removed (12/24/2026) may still send one.
+    if f.get("discount", "").strip(" 0."):
+        errors.append("Not saved yet: there is no special discount any more. Check the total, then save again.")
     money = {}
-    for k, label in (("discount", "Special discount"), ("delivery_fee", "Delivery fee"), ("down_payment", "Down payment")):
+    for k, label in (("delivery_fee", "Delivery fee"), ("down_payment", "Down payment")):
         d[k] = f.get(k, "").strip()
-        money[k] = parse_amount(d[k] or ("0" if k == "discount" else ""), label, errors)      # no discount: left empty
-    off, fee, down = money["discount"], money["delivery_fee"], money["down_payment"]
-    if products_ok and off is not None and off > d["total"]:
-        errors.append(f"Special discount is more than the products cost ({peso(d['total'])}).")
-    elif products_ok and None not in (off, fee, down) and down > d["total"] - off + fee:
-        errors.append(f"Down payment is more than price{' − discount' if off else ''} + delivery fee.")
+        money[k] = parse_amount(d[k], label, errors)
+    fee, down = money["delivery_fee"], money["down_payment"]
+    if products_ok and None not in (fee, down) and down > d["total"] + fee:
+        errors.append("Down payment is more than price + delivery fee.")
     if not errors:
         d.update(money)
     return d, errors
@@ -858,8 +859,6 @@ def fingerprint(o, lines):
         return f"{v or 0:.2f}"
     said = [o[k] or "" for k in ("customer_name", "contact", "address", "order_date", "order_time", "note", "items")]
     said += [money(o[k]) for k in ("total", "delivery_fee", "down_payment")]
-    if o["discount"]:
-        said.append(money(o["discount"]))
     if o["cancel_reason"]:
         said.append(["reason", o["cancel_reason"]])
     said += [[ln["product_id"], money(ln["unit_price"]), ln["qty"]] for ln in lines]
@@ -868,7 +867,7 @@ def fingerprint(o, lines):
 ORDER_FIELDS = [("customer_name", "Customer", plain), ("contact", "Contact", plain), ("address", "Delivery address", plain),
                 ("order_date", "Date", mdy), ("order_time", "Time", ampm), ("items", "Products", plain), ("note", "Note", plain),
                 ("cancel_reason", "Reason", plain),
-                ("total", "Price", peso), ("discount", "Special discount", peso), ("delivery_fee", "Delivery fee", peso), ("down_payment", "Down payment", peso)]
+                ("total", "Price", peso), ("delivery_fee", "Delivery fee", peso), ("down_payment", "Down payment", peso)]
 STATUS_FIELD = ("status", "Status", status_name)
 
 def saved_now(o, d):
@@ -937,11 +936,11 @@ def order_new():
                 flash(e, "bad")
             return show_form(d, d["typed_lines"], form_id=form_id or secrets.token_hex(16)), 400
         row = db().execute("""INSERT INTO orders
-            (customer_name,contact,address,order_date,order_time,items,total,discount,delivery_fee,
+            (customer_name,contact,address,order_date,order_time,items,total,delivery_fee,
              down_payment,note,status,created_at,form_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (form_id) DO NOTHING RETURNING id""",
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (form_id) DO NOTHING RETURNING id""",
             (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
-             d["total"], d["discount"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
+             d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["status"],
              now_text(), form_id)).fetchone()
         if not row:
             first = db().execute("SELECT id FROM orders WHERE form_id=%s", (form_id,)).fetchone()
@@ -962,7 +961,7 @@ def order_new():
     except ValueError:
         pre = local_today()
     # Every form field present (empty): a dict missing "items" makes Jinja fall back to dict.items.
-    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items", "note", "discount"), "")
+    blank = dict.fromkeys(("customer_name", "contact", "address", "order_time", "items", "note"), "")
     return show_form(blank | {"status": "pending", "order_date": pre.isoformat(), "delivery_fee": 0, "down_payment": 0},
                      [], form_id=secrets.token_hex(16))
 
@@ -1005,9 +1004,9 @@ def order_edit(oid):
             flash(f"The saved order now has: {other}", "bad")
         return show_form(d, d["typed_lines"], o, lines, seen=now, status_was=status_was), 409
     db().execute("""UPDATE orders SET customer_name=%s,contact=%s,address=%s,order_date=%s,
-        order_time=%s,items=%s,total=%s,discount=%s,delivery_fee=%s,down_payment=%s,note=%s,cancel_reason=%s,status=%s WHERE id=%s""",
+        order_time=%s,items=%s,total=%s,delivery_fee=%s,down_payment=%s,note=%s,cancel_reason=%s,status=%s WHERE id=%s""",
         (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
-         d["total"], d["discount"], d["delivery_fee"], d["down_payment"], d["note"], d["cancel_reason"] or None, d["status"], oid))
+         d["total"], d["delivery_fee"], d["down_payment"], d["note"], d["cancel_reason"] or None, d["status"], oid))
     db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
     save_lines(oid, d["lines"])
     changes = before_after(o, d, [*ORDER_FIELDS, STATUS_FIELD])
@@ -1206,10 +1205,10 @@ def plot(points, thick):
 @login_required
 @admin_required
 def analytics():
-    """Sales = product price minus special discount, by delivery date. Only delivered orders count."""
+    """Sales = product price, by delivery date. Only delivered orders count."""
     year, month, prev, nxt = asked_month()
     this_month = f"{year:04d}-{month:02d}-%"
-    sales = ("SELECT left(order_date, %s) AS period, COALESCE(SUM(total - COALESCE(discount, 0)), 0) AS sales, count(*) AS orders FROM orders "
+    sales = ("SELECT left(order_date, %s) AS period, COALESCE(SUM(total), 0) AS sales, count(*) AS orders FROM orders "
              "WHERE order_date LIKE %s AND deleted_at IS NULL AND status = 'delivered' GROUP BY 1 ORDER BY 1")
     daily = db().execute(sales, (10, this_month)).fetchall()
     found = {r["period"]: r for r in db().execute(sales, (7, f"{year:04d}-%")).fetchall()}

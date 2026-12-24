@@ -38,16 +38,18 @@
       <template id="line-template">{{ line_row({'product_id': '', 'qty': 1, 'unit_price': ''}) }}</template>
       <p class="hint" id="merged" role="status"></p>
       <button type="button" class="btn js-only" data-add-line>+ Add another product</button>
-      <label class="discount">Special discount ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="discount" value="{{ o['discount'] or '' }}"><span class="hint">For the whole order. Empty = no discount.</span></label>
       {% if not new %}<p class="hint">Prices can't be changed once the order is made. Tick “Free” for something you give away.</p>{% endif %}
     </fieldset>
     <div class="row">
       <label>Delivery fee ₱* <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="delivery_fee" value="{{ o['delivery_fee'] if o['delivery_fee'] is not none else '' }}" required><span class="hint">0 = free</span></label>
       <label>Down payment ₱* <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="down_payment" value="{{ o['down_payment'] if o['down_payment'] is not none else '' }}" required><span class="hint">0 = none yet</span></label>
     </div>
+    {# a page opened before 12/24/2026 has the old app.js: it can't show this form without this box and the two empty
+       discount lines below. They can go later. #}
+    <input type="hidden" name="discount">
     {# app.js puts a line per product above the delivery fee #}
     <dl class="sums js-only" data-old-price="{{ before_products['total'] if before_products else 0 }}" data-old-items="{{ before_products['items'] if before_products }}">
-      <dt id="discount-line">Special discount</dt><dd id="sum-discount"></dd>
+      <dt id="discount-line" hidden></dt><dd id="sum-discount" hidden></dd>
       <dt id="fee-line">Delivery fee</dt><dd id="sum-fee"></dd>
       <dt>Down payment</dt><dd id="sum-down"></dd>
       <dt class="bal">Total</dt><dd class="bal"><output id="sum-total"></output></dd>

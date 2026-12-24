@@ -36,10 +36,10 @@
 {% endblock %}
 <main>
   {# red = it did not work, green = it did, a status = the colour of that status. app.js makes all but the red ones
-     float on the screen #}
-  {% set kinds = ('bad', 'pending', 'processing', 'delivered', 'cancelled', 'good') %}
+     float on the screen; login = red, but floating too #}
+  {% set kinds = ('bad', 'login', 'pending', 'processing', 'delivered', 'cancelled', 'good') %}
   {% with msgs = get_flashed_messages(with_categories=true) %}{% for kind in kinds %}
-    {% for c, m in msgs if (c if c in kinds else 'good') == kind %}{% if loop.first %}<div class="flash {{ kind }}" role="status">{% endif %}<p>{{ m }}</p>{% if loop.last %}</div>{% endif %}{% endfor %}{% endfor %}
+    {% for c, m in msgs if (c if c in kinds else 'good') == kind %}{% if loop.first %}<div class="flash {{ 'bad brief' if kind == 'login' else kind }}" role="status">{% endif %}<p>{{ m }}</p>{% if loop.last %}</div>{% endif %}{% endfor %}{% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>

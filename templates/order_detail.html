@@ -18,7 +18,6 @@
     {% for ln in lines %}<dt>{{ '{:,}'.format(ln['qty']) }} × {{ ln['product_name'] }} {% if ln['unit_price'] %}<span class="muted">at {{ ln['unit_price']|peso }}</span>{% endif %}</dt><dd>{{ (ln['qty'] * ln['unit_price'])|price }}</dd>
     {% else %}<dt>{{ o['items'] }}</dt><dd>{{ o['total']|peso }}</dd>
     {% endfor %}
-    {% if o['discount'] %}<dt>Special discount</dt><dd>− {{ o['discount']|peso }}</dd>{% endif %}
     <dt>Delivery fee</dt><dd>{{ o['delivery_fee']|peso if o['delivery_fee'] else 'FREE' }}</dd>
     <dt>Down payment</dt><dd>{{ '− ' if o['down_payment'] }}{{ o['down_payment']|peso }}</dd>
     <dt class="bal">Total</dt><dd class="bal">{{ balance(o)|peso }}</dd>

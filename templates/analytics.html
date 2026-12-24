@@ -15,7 +15,7 @@
   <div class="card"><dt>Delivered orders in {{ month_name }}</dt><dd>{{ '{:,}'.format(month_sales['orders']) }}</dd></div>
   <div class="card"><dt>Sales in {{ year }}</dt><dd>{{ year_sales|peso }}</dd></div>
 </dl>
-<p class="muted">Only delivered orders count, by delivery date. Sales are the price of the products minus special discounts, without delivery fees.</p>
+<p class="muted">Only delivered orders count, by delivery date. Sales are the price of the products, without delivery fees.</p>
 {% if daily %}{{ bar_plot('Daily sales in ' ~ month_name, daily_plot) }}{% endif %}
 {% if month_sales['orders'] or year_sales %}{{ bar_plot('Monthly sales in ' ~ year, monthly_plot, month) }}{% endif %}
 

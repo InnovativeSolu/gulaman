@@ -529,60 +529,47 @@ def test_the_pages_say_processing_not_confirmed(app, admin, viewer):
     assert "onfirmed" not in admin.get("/accounts").text
 
 
-# ---------- special discount ----------
+# ---------- the special discount is gone ----------
 
-def test_special_discount(app, admin, viewer):
-    _add(admin, discount="50.50", order_date="2026-12-10")                           # 600 - 50.50 + 50 - 200
+def test_there_is_no_special_discount(app, admin):
+    """A form that was open during the update may still send one: say so, never save another total than it showed."""
+    form = admin.get("/orders/new").text                                             # what the old app.js can't do without
+    assert '<input type="hidden" name="discount">' in form and '<dd id="sum-discount" hidden></dd>' in form
+    r = admin.post("/orders/new", data={**ORDER, "discount": "50.50"})
+    assert r.status_code == 400 and "there is no special discount any more" in r.text and rows(app) == []
+    _add(admin, discount="0.00", order_date="2026-12-10")
     o = rows(app)[0]
-    assert (o["total"], str(o["discount"])) == (600, "50.50")
-    for c in (admin, viewer):
-        html = c.get("/orders/1").text
-        assert "<dt>Special discount</dt><dd>− ₱50.50</dd>" in html and '<dd class="bal">₱399.50</dd>' in html
-    assert "₱399.50" in admin.get("/orders").text and "Special discount: ₱50.50" in admin.get("/activity").text
-    form = admin.get("/orders/1/edit")
-    assert 'name="discount" value="50.50"' in form.text
-    seen = _hidden(form, "seen")
-    admin.post("/orders/1/edit", data={**ORDER, "discount": "20", "order_date": "2026-12-10"})
-    assert "Special discount: ₱50.50 → ₱20.00" in admin.get("/activity").text
-    r = admin.post("/orders/1/edit", data={**ORDER, "discount": "30", "order_date": "2026-12-10", "seen": seen})
-    assert r.status_code == 409 and "Special discount: ₱20.00" in r.text and 'name="discount" value="30"' in r.text
-    admin.post("/orders/1/edit", data={**ORDER, "order_date": "2026-12-10"})          # emptied = none
-    assert rows(app)[0]["discount"] == 0 and "Special discount" not in admin.get("/orders/1").text
+    assert (o["total"], o["discount"]) == (600, 0)
+    seen = _hidden(admin.get("/orders/1/edit"), "seen")
+    assert admin.post("/orders/1/edit", data={**ORDER, "discount": "20", "note": "x", "seen": seen}).status_code == 400
+    assert admin.post("/orders/1/edit", data={**ORDER, "discount": "", "note": "x", "order_date": "2026-12-10", "seen": seen}).status_code == 302
+    assert (rows(app)[0]["discount"], rows(app)[0]["note"]) == (0, "x")
+    for path in ("/orders/new", "/orders/1", "/orders/1/edit", "/orders", "/activity", "/analytics?year=2026&month=12"):
+        assert "special discount" not in admin.get(path).text.lower(), path
+    assert '<dd class="bal">₱450.00</dd>' in admin.get("/orders/1").text and "₱450.00" in admin.get("/orders").text
 
 
 def test_order_forms_open_during_the_update_can_still_be_saved(app, admin):
-    """An order without a discount has the same code as before discounts, and a form without that box still works."""
+    """An order has the same code whether its old discount column is empty or 0."""
     _add(admin)
-    old_form = {k: v for k, v in ORDER.items() if k != "discount"}
-    assert admin.post("/orders/new", data=old_form).status_code == 302
-    with app.connect() as con:
-        con.execute("UPDATE orders SET discount = NULL WHERE id = 1")
-    seen = _hidden(admin.get("/orders/1/edit"), "seen")
-    with app.connect() as con:
-        con.execute("UPDATE orders SET discount = 0 WHERE id = 1")
-    assert seen == _hidden(admin.get("/orders/1/edit"), "seen")
+    seen = []
+    for old in ("NULL", "0"):
+        with app.connect() as con:
+            con.execute(f"UPDATE orders SET discount = {old} WHERE id = 1")
+        seen.append(_hidden(admin.get("/orders/1/edit"), "seen"))
+    assert seen[0] == seen[1]
 
 
-@pytest.mark.parametrize("discount,down,says", [
-    ("600.01", "0", "Special discount is more than the products cost (₱600.00)."), ("-1", "0", "Special discount must be a number"),
-    ("abc", "0", "Special discount must be a number"), ("1e2", "0", "Special discount must be a number"),
-    ("5.555", "0", "Special discount must be a number"), ("100", "550.01", "Down payment is more than price − discount + delivery fee."),
-    ("", "650.01", "Down payment is more than price + delivery fee.")])
-def test_refuses_a_wrong_discount(app, admin, discount, down, says):
-    r = admin.post("/orders/new", data={**ORDER, "discount": discount, "down_payment": down})
-    assert r.status_code == 400 and says in r.text and rows(app) == []
-    assert f'name="discount" value="{discount}"' in r.text                          # what was typed is kept
-
-
-@pytest.mark.parametrize("discount,down", [("600", "50"), ("100", "550"), ("0", "0"), ("0.01", "0")])
-def test_the_highest_discount_and_down_payment_fit(app, admin, discount, down):
-    assert admin.post("/orders/new", data={**ORDER, "discount": discount, "down_payment": down}).status_code == 302
+@pytest.mark.parametrize("down,status", [("650", 302), ("650.01", 400)])
+def test_the_highest_down_payment(app, admin, down, status):
+    r = admin.post("/orders/new", data={**ORDER, "down_payment": down})
+    assert r.status_code == status and ("Down payment is more than price + delivery fee." in r.text) == (status == 400)
 
 
 # ---------- colours of the messages ----------
 
 def _box(html):
-    return re.findall(r'<div class="flash (\w+)"', html)
+    return re.findall(r'<div class="flash ([\w ]+)"', html)
 
 
 def test_good_news_is_green_and_mistakes_are_red(app, admin):
@@ -592,7 +579,7 @@ def test_good_news_is_green_and_mistakes_are_red(app, admin):
     assert _box(cancel(admin, 1, follow_redirects=True).text) == ["cancelled"]
     assert _box(admin.post("/products", data={"name": "", "price": "1"}).text) == ["bad"]
     assert _box(admin.get("/orders?from=2026-02-30").text) == ["bad"]
-    assert _box(app.app.test_client().post("/login", data={"username": "admin", "password": "no"}).text) == ["bad"]
+    assert _box(app.app.test_client().post("/login", data={"username": "admin", "password": "no"}).text) == ["bad brief"]    # floats
     admin.post("/products", data={"name": "Sago", "price": "50"})                   # a message not seen yet, and a mistake
     assert _box(admin.post("/products", data={"name": "Sago", "price": "50"}).text) == ["bad", "good"]
 
@@ -827,10 +814,8 @@ def test_a_product_in_an_order_can_be_made_free_and_paid_again(app, admin):
 
 
 def test_free_products_still_need_a_total_that_makes_sense(app, admin):
-    for extra, says in (({"discount": "1"}, "Special discount is more than the products cost (₱0.00)"),
-                        ({"down_payment": "51"}, "Down payment is more than price + delivery fee")):
-        r = admin.post("/orders/new", data={**ORDER, "price": "0", "down_payment": "0", **extra})
-        assert r.status_code == 400 and says in r.text and rows(app) == []
+    r = admin.post("/orders/new", data={**ORDER, "price": "0", "down_payment": "51"})
+    assert r.status_code == 400 and "Down payment is more than price + delivery fee" in r.text and rows(app) == []
     _add(admin)                                                                             # 200 paid already
     r = admin.post("/orders/1/edit", data={**ORDER, "price": "0", "gift": "1"})
     assert r.status_code == 400 and "Down payment is more than price" in r.text and rows(app)[0]["total"] == 600
@@ -1062,7 +1047,7 @@ def test_backup_export_restore_and_sqlite_import(app, admin, tmp_path, monkeypat
     empty = "TRUNCATE orders, order_items, products, accounts, activity RESTART IDENTITY"
     admin.post("/accounts", data={"username": "ana.cruz", "password": "long-enough-0", "role": "viewer"})
     _add(admin, customer_name="Ana", address="Peñafrancia\nñ")
-    _add(admin, customer_name="Ben", qty="1", price="99.95", discount="9.95", down_payment="0")
+    _add(admin, customer_name="Ben", qty="1", price="99.95", down_payment="0")
     saved = {t: rows(app, t) for t in backup.TABLES}
     path = backup.export(str(tmp_path))
     with open(path, encoding="utf-8") as fh:
@@ -1347,14 +1332,13 @@ def test_analytics_lists_orders_with_free_products(app, admin):
         assert _stats(admin.get(url + junk).text)["Orders with free products, December"]
 
 
-def test_sales_are_after_the_special_discount(app, admin):
-    for off in ("100", "", "0.50"):
-        _add(admin, order_date="2026-12-05", discount=off)
+def test_sales_are_the_price_of_the_products(app, admin):
+    for _ in range(3):
+        _add(admin, order_date="2026-12-05")
     _deliver(app)
     html = admin.get("/analytics?year=2026&month=12").text
-    t = _stats(html)
-    assert t["Sales by day, December"] == [["12/05/2026", "3", "₱1,699.50"]] and html.count("<dd>₱1,699.50</dd>") == 2
-    assert "12/05/2026: ₱1,699.50, 3 orders" in html
+    assert _stats(html)["Sales by day, December"] == [["12/05/2026", "3", "₱1,800.00"]] and html.count("<dd>₱1,800.00</dd>") == 2
+    assert "12/05/2026: ₱1,800.00, 3 orders" in html
     assert "/orders?from=2026-12-05&amp;to=2026-12-05&amp;status=delivered" in html      # the day opens what was counted
 
 

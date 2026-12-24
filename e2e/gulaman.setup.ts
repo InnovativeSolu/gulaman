@@ -16,7 +16,7 @@ setup("log in and seed orders", async ({ browser }) => {
       delivery_fee: "0", down_payment: "0" } },
     { products: [["Leche flan", "18"]], status: "delivered", fields: {
       customer_name: "Carla Dizon-Villanueva de los Santos", contact: "0917 812 3456", address: "Very long address line ".repeat(12),
-      order_date: "2027-01-22", delivery_fee: "250.50", discount: "500", down_payment: "10550.50", note: "Paid in full" } },
+      order_date: "2027-01-22", delivery_fee: "250.50", down_payment: "11050.50", note: "Paid in full" } },
   ];
   for (const [name, price] of [["Gulaman", "300"], ["Leche flan", "600"], ["Sago (summer only)", "80"]]) {
     await admin.goto("/products");

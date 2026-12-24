@@ -75,8 +75,7 @@ test.describe("admin", () => {
     }
     await openEdit(page, ana);
     await expect(modal(page).locator("#sum-total")).toHaveText("₱1,150.00");       // the form's own script runs
-    await expect(modal(page).locator(".sums")).toHaveText(/2 × Leche flan at ₱600.00\s*₱1,200.00\s*1 × Gulaman at ₱300.00\s*₱300.00\s*Special discount\s*− ₱0.00\s*Delivery fee\s*₱150.00\s*Down payment\s*− ₱500.00\s*Total/);
-    await expect(modal(page).locator("#sum-discount")).toBeHidden();                 // there is none
+    await expect(modal(page).locator(".sums")).toHaveText(/2 × Leche flan at ₱600.00\s*₱1,200.00\s*1 × Gulaman at ₱300.00\s*₱300.00\s*Delivery fee\s*₱150.00\s*Down payment\s*− ₱500.00\s*Total/);
     await checkPage(page, info, "admin-modal", { fullPage: false });
   });
 
