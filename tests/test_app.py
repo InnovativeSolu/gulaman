@@ -40,7 +40,7 @@ def test_admin_crud(app, admin):
     assert "₱450.00".encode() in r.data          # 600 + 50 - 200
     admin.post(f"/orders/{o['id']}/edit", data={**ORDER, "status": "confirmed"})
     assert rows(app)[0]["status"] == "confirmed"
-    admin.post(f"/orders/{o['id']}/cancel", data={"note": "They backed out"})
+    admin.post(f"/orders/{o['id']}/cancel", data={"cancel_reason": "They backed out"})
     assert rows(app)[0]["status"] == "cancelled"
 
 
@@ -83,7 +83,7 @@ def test_messages_say_whose_order_and_look_like_the_status(app, admin):
     assert post("/orders/1/status", to="confirmed") == [("processing", name + "processing.")]
     assert post("/orders/1/status", to="delivered") == [("delivered", name + "delivered.")]
     assert post("/orders/1/status", to="delivered") == [("bad", "Not changed: this order is already delivered.")]
-    assert post("/orders/2/cancel", note="x") == [("cancelled", name + "cancelled.")]
+    assert post("/orders/2/cancel", cancel_reason="x") == [("cancelled", name + "cancelled.")]
     assert post("/orders/2/restore") == [("good", "Order restored.")]
     edit = {**ORDER, **who, "status": "confirmed"}
     assert post("/orders/3/edit", **edit) == [("processing", name + "processing.")]
@@ -153,7 +153,7 @@ def test_admin_save_keeps_a_status_a_viewer_moved_meanwhile(app, admin, viewer):
     assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("confirmed", "call first")
     r = admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "price": "x"})
     assert _hidden(r, "status_was") == "pending"                                 # a chosen status stays chosen
-    admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "note": "x"})    # a real change still counts
+    admin.post("/orders/1/edit", data={**old_screen, "status": "cancelled", "cancel_reason": "x"})    # a real change still counts
     assert rows(app)[0]["status"] == "cancelled"
 
 
@@ -336,7 +336,7 @@ def test_editing_an_older_order_with_one_product_at_two_prices(app, admin):
 
 # ---------- cancelled orders, deleted products ----------
 
-CANCEL = {"note": "They backed out"}
+CANCEL = {"cancel_reason": "They backed out"}
 
 
 def _hide(app, oid):
@@ -350,48 +350,122 @@ def test_cancelled_order_leaves_the_calendar_and_the_sales_but_not_the_list(app,
     _add(admin, order_date="2026-12-10", customer_name="Ben", qty="1")
     assert admin.post("/orders/1/cancel", data=CANCEL).location.endswith("/orders/1")
     o = rows(app)[0]
-    assert (o["status"], o["note"], o["deleted_at"], o["total"]) == ("cancelled", "They backed out", None, 600)
+    assert (o["status"], o["note"], o["cancel_reason"], o["deleted_at"], o["total"]) == ("cancelled", "call first", "They backed out", None, 600)
     assert "Zed&#39;s order marked as cancelled." in admin.get("/orders/1").text         # said once, not on the calendar below
     for c in (admin, viewer):
         for url in ("/calendar?day=2026-12-10", "/calendar?year=2026&month=12"):
             assert b"Zed" not in c.get(url).data, url
         assert sorted(_names(c.get("/orders"))) == ["Ben", "Zed"] and _names(c.get("/orders?status=cancelled")) == ["Zed"]
         html = c.get("/orders/1").text
-        assert "This order is cancelled" in html and "They backed out" in html and "Mark as" not in html
+        assert "<dt>Note</dt><dd>call first</dd>" in html and "<dt>Reason</dt><dd>They backed out</dd>" in html
+        assert "This order is cancelled" in html and "Mark as" not in html
     assert b'orders">1</span>' in admin.get("/calendar?year=2026&month=12").data
     assert b"<dt>Gulaman</dt><dd>1</dd>" in admin.get("/orders?product=1").data
     assert "/orders/1/cancel" not in admin.get("/orders/1").text and "Restore order" in admin.get("/orders/1").text
     assert "Restore order" not in viewer.get("/orders/1").text
     before = rows(app), rows(app, "activity")
-    admin.post("/orders/1/cancel", data={"note": "again"})                          # twice does no harm
+    admin.post("/orders/1/cancel", data={"cancel_reason": "again"})                 # twice does no harm
     assert (rows(app), rows(app, "activity")) == before
     for _ in range(2):
         assert admin.post("/orders/1/restore").location.endswith("/orders/1")
     assert rows(app)[0]["status"] == "pending" and b"Zed" in admin.get("/calendar?day=2026-12-10").data
+    assert (rows(app)[0]["note"], rows(app)[0]["cancel_reason"]) == ("call first", None)      # the log below keeps the reason
+    assert "<dt>Reason</dt>" not in admin.get("/orders/1").text
+    assert "Reason: empty → They backed out" in [a["changes"].split("\n")[0] for a in rows(app, "activity") if a["action"] == "cancelled"]
     assert admin.post("/orders/99/restore").status_code == admin.post("/orders/99/cancel", data=CANCEL).status_code == 404
 
 
-@pytest.mark.parametrize("note", ["", "   ", "\r\n", None])
-def test_cancelling_needs_a_note(app, admin, note):
+def test_the_reason_box_starts_empty_and_the_note_is_left_alone(app, admin):
+    """It was filled with the order's note, and saving wrote over that note (Pogi, 2026-12-24)."""
+    _add(admin, note="Gate code 1234")
+    box = re.search(r'<textarea name="cancel_reason"[^>]*>(.*?)</textarea>', admin.get("/orders/1").text)
+    assert box[1] == "" and "Note: why" not in admin.get("/orders/1").text
+    r = admin.post("/orders/1/cancel", data={"note": "x"})                            # no reason: refused, nothing written over
+    assert r.status_code == 400 and rows(app)[0]["note"] == "Gate code 1234"
+    admin.post("/orders/1/cancel", data={"cancel_reason": "Wrong day\r\nand time"})
+    assert (rows(app)[0]["note"], rows(app)[0]["cancel_reason"]) == ("Gate code 1234", "Wrong day\nand time")
+
+
+def test_the_reason_goes_with_the_status_in_the_edit_form(app, admin):
+    _add(admin, note="Gate code 1234")
+    form = {**ORDER, "note": "Gate code 1234"}
+    save = lambda **more: admin.post("/orders/1/edit", data={**form, "status": "pending", "status_was": rows(app)[0]["status"], **more})
+    assert save(cancel_reason="left over").status_code == 302 and rows(app)[0]["cancel_reason"] is None      # not cancelled
+    assert len(rows(app, "activity")) == 1
+    save(status="cancelled", cancel_reason="No show")
+    assert (rows(app)[0]["status"], rows(app)[0]["note"], rows(app)[0]["cancel_reason"]) == ("cancelled", "Gate code 1234", "No show")
+    assert ">No show</textarea>" in admin.get("/orders/1/edit").text
+    assert save(status="cancelled", cancel_reason="").status_code == 400                       # can't be emptied
+    save(status="cancelled", cancel_reason="Wrong day")
+    assert rows(app, "activity")[-1]["changes"] == "Reason: No show → Wrong day"
+    save(status="pending", cancel_reason="Wrong day")
+    assert (rows(app)[0]["status"], rows(app)[0]["cancel_reason"]) == ("pending", None)
+    assert rows(app, "activity")[-1]["changes"] == "Reason: Wrong day → empty\nStatus: cancelled → pending"
+    assert save(status="cancelled", cancel_reason="x" * 2001).status_code == 400
+
+
+def test_an_order_restored_meanwhile_does_not_get_a_reason(app, admin):
+    """The edit form was opened while the order was cancelled; its status is left alone, so the current one counts."""
+    _add(admin); admin.post("/orders/1/cancel", data=CANCEL)
+    for had in (None, "They backed out"):            # None: cancelled before there were reasons
+        with app.connect() as con:
+            con.execute("UPDATE orders SET status='cancelled', cancel_reason=%s", (had,))
+        form = {**ORDER, "status": "cancelled", "status_was": "cancelled", "cancel_reason": "Wrong day",
+                "seen": _hidden(admin.get("/orders/1/edit"), "seen")}
+        admin.post("/orders/1/restore")
+        r = admin.post("/orders/1/edit", data=form)
+        assert r.status_code == 302 and (rows(app)[0]["status"], rows(app)[0]["cancel_reason"]) == ("pending", None)
+
+
+def test_two_people_and_the_reason(app, admin):
+    """A form opened before the other person changed the reason must not write over it unasked."""
+    _add(admin); admin.post("/orders/1/cancel", data=CANCEL)
+    form = {**ORDER, "status": "cancelled", "status_was": "cancelled", "seen": _hidden(admin.get("/orders/1/edit"), "seen")}
+    admin.post("/orders/1/edit", data={**form, "cancel_reason": "Wrong day"})
+    r = admin.post("/orders/1/edit", data={**form, "cancel_reason": "They backed out"})
+    assert r.status_code == 409 and "Reason: Wrong day" in r.text and rows(app)[0]["cancel_reason"] == "Wrong day"
+
+
+def test_the_update_adds_the_reason_and_leaves_every_order_as_it_was(app, admin):
+    _add(admin, note="call first"); _add(admin, customer_name="Ben")
+    with app.connect() as con:                       # the live database before this version
+        con.execute("ALTER TABLE orders DROP COLUMN cancel_reason")
+        con.execute("DELETE FROM schema_done")
+    before = rows(app), rows(app, "order_items"), rows(app, "activity")
+    app.init_db()
+    after = rows(app)
+    assert [o.pop("cancel_reason") for o in after] == [None, None]
+    assert (after, rows(app, "order_items"), rows(app, "activity")) == before
+    assert admin.post("/orders/1/cancel", data=CANCEL).status_code == 302
+
+
+@pytest.mark.parametrize("reason", ["", "   ", "\r\n", None])
+def test_cancelling_needs_a_reason(app, admin, reason):
     _add(admin)
     before = rows(app), rows(app, "activity")
-    r = admin.post("/orders/1/cancel", data={} if note is None else {"note": note})
-    assert r.status_code == 400 and "Write in the note why this order is cancelled." in r.text
+    r = admin.post("/orders/1/cancel", data={} if reason is None else {"cancel_reason": reason})
+    assert r.status_code == 400 and "Type the reason why this order is cancelled." in r.text
     assert '<details class="cancel" open>' in r.text                                 # the box is still open
-    r = admin.post("/orders/1/edit", data={**ORDER, "status": "cancelled", "note": note or ""})
-    assert r.status_code == 400 and "Write in the note why this order is cancelled." in r.text
+    r = admin.post("/orders/1/edit", data={**ORDER, "status": "cancelled", "note": "x", "cancel_reason": reason or ""})
+    assert r.status_code == 400 and "Type the reason why this order is cancelled." in r.text
     assert (rows(app), rows(app, "activity")) == before
-    assert admin.post("/orders/1/edit", data={**ORDER, "status": "cancelled", "note": "No show"}).status_code == 302
-    assert (rows(app)[0]["status"], rows(app)[0]["note"]) == ("cancelled", "No show")
+    assert admin.post("/orders/1/edit", data={**ORDER, "status": "cancelled", "cancel_reason": "No show"}).status_code == 302
+    assert (rows(app)[0]["status"], rows(app)[0]["cancel_reason"]) == ("cancelled", "No show")
 
 
-def test_edit_cannot_empty_the_note_of_an_order_cancelled_meanwhile(app, admin):
+def test_edit_keeps_the_reason_of_an_order_cancelled_meanwhile(app, admin):
     """The form was opened as pending; someone else cancelled the order since, and the form keeps that status."""
     _add(admin)
-    form = {**ORDER, "status_was": "pending"}
+    form = {**ORDER, "status_was": "pending", "seen": _hidden(admin.get("/orders/1/edit"), "seen")}
     admin.post("/orders/1/cancel", data=CANCEL)
-    r = admin.post("/orders/1/edit", data=form)
-    assert r.status_code == 400 and "why this order is cancelled" in r.text and rows(app)[0]["note"] == "They backed out"
+    r = admin.post("/orders/1/edit", data={**form, "note": "ring twice"})
+    assert r.status_code == 409 and ">They backed out</textarea>" in r.text                    # told, and nothing lost
+    assert "someone else cancelled this order" in r.text and ">ring twice</textarea>" in r.text
+    assert admin.post("/orders/1/edit", data=form).status_code == 409                          # also with nothing typed
+    assert (rows(app)[0]["status"], rows(app)[0]["cancel_reason"], rows(app)[0]["note"]) == ("cancelled", "They backed out", "")
+    form.update({k: _hidden(r, k) for k in ("seen", "status_was")}, status="cancelled", cancel_reason="They backed out")
+    assert admin.post("/orders/1/edit", data={**form, "note": "ring twice"}).status_code == 302
+    assert (rows(app)[0]["status"], rows(app)[0]["cancel_reason"], rows(app)[0]["note"]) == ("cancelled", "They backed out", "ring twice")
 
 
 def test_cancel_does_not_overwrite_what_someone_else_changed(app, admin):
@@ -403,9 +477,9 @@ def test_cancel_does_not_overwrite_what_someone_else_changed(app, admin):
     assert "Deliver to the back door" in r.text and "They backed out</textarea>" in r.text
     assert rows(app)[0]["status"] == "pending"
     assert admin.post("/orders/1/cancel", data={**CANCEL, "seen": _hidden(r, "seen")}).status_code == 302
-    assert admin.post("/orders/1/cancel", data={"note": "x" * 2001}).status_code == 302        # already cancelled
+    assert admin.post("/orders/1/cancel", data={"cancel_reason": "x" * 2001}).status_code == 302        # already cancelled
     admin.post("/orders/1/restore")
-    assert admin.post("/orders/1/cancel", data={"note": "x" * 2001}).status_code == 400
+    assert admin.post("/orders/1/cancel", data={"cancel_reason": "x" * 2001}).status_code == 400
 
 
 def test_orders_deleted_in_an_older_version_count_as_cancelled(app, admin, viewer):
@@ -510,7 +584,7 @@ def _box(html):
 def test_good_news_is_green_and_mistakes_are_red(app, admin):
     assert _box(admin.post("/orders/new", data=ORDER, follow_redirects=True).text) == ["good"]
     assert _box(admin.post("/orders/new", data={**ORDER, "price": "x"}).text) == ["bad"]
-    assert _box(admin.post("/orders/1/cancel", data={"note": ""}).text) == ["bad"]
+    assert _box(admin.post("/orders/1/cancel", data={"cancel_reason": ""}).text) == ["bad"]
     assert _box(admin.post("/orders/1/cancel", data=CANCEL, follow_redirects=True).text) == ["cancelled"]
     assert _box(admin.post("/products", data={"name": "", "price": "1"}).text) == ["bad"]
     assert _box(admin.get("/orders?from=2026-02-30").text) == ["bad"]
@@ -1113,7 +1187,7 @@ def test_product_filter_and_quantity_box(app, admin):
     _add(admin, customer_name="Flan", product_id="2", qty="1500")
     _add(admin, customer_name="Sago", product_id="3", qty="7")
     _add(admin, customer_name="Gone", product_id="1", qty="100")
-    admin.post("/orders/4/edit", data={**ORDER, "customer_name": "Gone", "qty": "100", "status": "cancelled", "note": "x"})
+    admin.post("/orders/4/edit", data={**ORDER, "customer_name": "Gone", "qty": "100", "status": "cancelled", "cancel_reason": "x"})
     with app.connect() as con:
         con.execute("INSERT INTO orders (customer_name, order_date, items) VALUES ('Older', '2026-12-01', '3 trays')")
 
@@ -1177,7 +1251,8 @@ def test_dates_and_times_are_shown_the_local_way(app, admin, viewer):
     assert "2026-12-05" not in page and "17:00" not in page
     _add(admin, order_time="")
     assert "<dt>Delivery time</dt><dd>—</dd>" in viewer.get("/orders/3").text
-    assert "No orders on 12/06/2026" in admin.get("/orders?from=2026-12-06&to=2026-12-06").get_data(as_text=True)
+    empty = admin.get("/orders?from=2026-12-06&to=2026-12-06").text
+    assert "No orders yet." in empty and empty.split("<h1>")[1].count("12/06/2026") == 2             # heading, "Showing"
     r = admin.post("/orders/new", data={**ORDER, "order_date": "2323-12-31"})
     assert "Date 12/31/2323 looks wrong" in r.get_data(as_text=True)
 
@@ -1405,10 +1480,10 @@ def test_calendar_card_shows_the_day_tapped(app, admin, viewer):
     assert 'href="/orders/new?date=2026-12-10"' in html and 'href="/orders/1"' not in html
     assert 'href="/orders/7"' in html and "/edit" not in html                                 # details first, for admins too
     title, names, text = _card(viewer.get("/calendar?day=2026-12-11"))
-    assert names == ["Early", "No time"] and "See all" not in text and "New order" not in text
+    assert names == ["Early", "No time"] and "See all" not in text and "/orders/new" not in viewer.get("/calendar?day=2026-12-11").text
     assert b'href="/orders/9"' in viewer.get("/calendar?day=2026-12-11").data                  # to read, not to edit
     title, names, text = _card(admin.get("/calendar?day=2026-12-12"))
-    assert names == [] and "No orders on 12/12/2026" in text
+    assert (title, names) == ("Orders on 12/12/2026", []) and "No orders yet." in text and text.count("12/12/2026") <= 1
 
 
 def test_calendar_card_starts_with_upcoming_orders(app, admin):

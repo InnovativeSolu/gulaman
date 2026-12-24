@@ -223,9 +223,9 @@ test.describe("admin", () => {
     const href = await row(page).getByRole("link").getAttribute("href");
     await openEdit(page);
     await modal(page).locator('[name="qty"]').fill("7");
-    await page.request.post(href + "/cancel", { form: { note: "They backed out" } });
+    await page.request.post(href + "/cancel", { form: { cancel_reason: "They backed out" } });
     await save(page).click();
-    await expect(modal(page).locator(".flash.bad")).toContainText("why this order is cancelled");
+    await expect(modal(page).locator(".flash.bad").first()).toContainText("someone else cancelled this order");
     await expect(modal(page).locator('[name="qty"]')).toHaveValue("7");
     await modal(page).getByRole("button", { name: "Close" }).click();
     await answer(page, true);
@@ -248,25 +248,25 @@ test.describe("admin", () => {
     await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("Ben Santos");
   });
 
-  test("cancelling from the modal needs a note, and an admin can restore it", async ({ page }, info) => {
+  test("cancelling from the modal needs a reason, and an admin can restore it", async ({ page }, info) => {
     await create(page);
     await openByRow(page);
-    const cancel = modal(page).locator("summary", { hasText: "Cancel order" }), note = modal(page).locator('[name="note"]');
+    const cancel = modal(page).locator("summary", { hasText: "Cancel order" }), reason = modal(page).getByLabel("Reason");
     const yes = modal(page).getByRole("button", { name: "Yes, cancel this order" });
     await expect(yes).toBeHidden();
     await cancel.click();
     await yes.click();
-    await expect(modal(page).locator(".error")).toHaveText("Write why this order is cancelled.");
-    await expect(note).toBeFocused();
+    await expect(modal(page).locator(".error")).toHaveText("Type the reason.");
+    await expect(reason).toBeFocused();
     await checkPage(page, info, "admin-modal-cancel", { fullPage: false, mask: MASK });
     await cancel.click();                                                       // changed their mind
     await expect(yes).toBeHidden();
     await cancel.click();
-    await note.fill("They backed out");
+    await reason.fill("They backed out");
     await yes.click();
     await expect(page.locator("main > .flash.cancelled")).toContainText("order marked as cancelled.");
     await expect(modal(page)).toBeHidden();
-    await expect(row(page)).toContainText("cancelled");                         // still in the list, with its note
+    await expect(row(page)).toContainText("cancelled");                         // still in the list, with its reason
     await page.locator(".filterbox > summary").click();
     await expect(page.getByLabel("Status").locator("option")).toHaveText(["All statuses", "Pending", "Processing", "Delivered", "Cancelled"]);
     await page.getByLabel("Status").selectOption("cancelled");
@@ -280,20 +280,29 @@ test.describe("admin", () => {
     await expect(row(page)).toContainText("pending");
   });
 
-  test("choosing the status Cancelled in the form needs a note too", async ({ page }) => {
+  test("choosing the status Cancelled in the form asks for the reason too", async ({ page }, info) => {
     await create(page);
     await openEdit(page);
-    const status = modal(page).locator('[name="status"]'), note = modal(page).locator('[name="note"]');
+    const status = modal(page).locator('[name="status"]'), reason = modal(page).getByLabel("Reason");
+    await expect(reason).toBeHidden();                                          // only there for a cancelled order
+    await modal(page).locator('[name="note"]').fill("Gate code 1234");
     await status.selectOption("cancelled");
+    await expect(reason).toBeEmpty();
     await save(page).click();
-    await expect(modal(page).locator(".error")).toHaveText("Write why this order is cancelled.");
-    await status.selectOption("pending");                                       // another status: a note is optional again
+    await expect(modal(page).locator(".error")).toHaveText("Type the reason.");
+    await reason.scrollIntoViewIfNeeded();
+    await checkPage(page, info, "admin-edit-cancelled", { fullPage: false });
+    await status.selectOption("pending");
+    await expect(reason).toBeHidden();
     await expect(modal(page).locator(".error")).toHaveCount(0);
     await status.selectOption("cancelled");
-    await note.fill("No show");
+    await reason.fill("No show");
     await save(page).click();
     await expect(page.locator("main > .flash.cancelled")).toContainText("order marked as cancelled.");
     await expect(row(page)).toContainText("cancelled");
+    await openByRow(page);
+    await expect(modal(page)).toContainText("Gate code 1234");                  // the note is still there
+    await expect(modal(page)).toContainText("No show");
   });
 
   test("a long list of products stays on one line, ending in …", async ({ page }) => {
@@ -313,7 +322,7 @@ test.describe("admin", () => {
 
   test("new order from the calendar, in the same modal", async ({ page }, info) => {
     await page.goto("/calendar?day=2027-02-13");
-    const add = page.getByRole("link", { name: "+ New order" });
+    const add = page.getByRole("link", { name: "New order" });
     await add.click();
     await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("New order");
     await expect(modal(page).locator('[name="order_date"]')).toHaveValue("2027-02-13");           // the day tapped

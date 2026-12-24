@@ -10,6 +10,7 @@
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
     <dt>Delivery address</dt><dd>{{ o['address'] or '—' }}</dd>
     <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>
+    {% if o['cancel_reason'] %}<dt>Reason</dt><dd>{{ o['cancel_reason'] }}</dd>{% endif %}
     <dt>Created</dt><dd class="muted">{{ o['created_at']|stamp }} by {{ made_by or '(not recorded)' }}</dd>
     {% if changed %}<dt>Last change</dt><dd class="muted">{{ changed['at']|stamp }} by {{ changed['who'] }}</dd>{% endif %}
   </dl>
@@ -33,11 +34,11 @@
     {% if o['status'] == 'cancelled' %}
     <form method="post" action="{{ url_for('order_restore', oid=o['id']) }}"><button class="btn" type="submit">Restore order</button></form>
     {% else %}
-    <details class="cancel"{{ ' open' if note is not none }}>
+    <details class="cancel"{{ ' open' if reason is not none }}>
       <summary class="btn danger">Cancel order</summary>
       <form method="post" action="{{ url_for('order_cancel', oid=o['id']) }}">
         <input type="hidden" name="seen" value="{{ seen }}">
-        <label>Note: why is it cancelled?* <textarea name="note" rows="3" maxlength="2000" required>{{ note if note is not none else o['note'] or '' }}</textarea></label>
+        <label>Reason* <textarea name="cancel_reason" rows="3" maxlength="2000" required>{{ reason or '' }}</textarea></label>
         <p class="hint">It leaves the calendar and the sales. You can restore it later.</p>
         <button class="btn danger" type="submit">Yes, cancel this order</button>
       </form>

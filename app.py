@@ -181,7 +181,8 @@ CREATE TABLE IF NOT EXISTS orders (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS address TEXT,
                    ADD COLUMN IF NOT EXISTS form_id TEXT,      -- one-time code of the "New order" form
                    ADD COLUMN IF NOT EXISTS deleted_at TEXT,   -- set = deleted, before orders were cancelled instead: only admins see it
-                   ADD COLUMN IF NOT EXISTS discount NUMERIC(12,2) DEFAULT 0;   -- special discount in pesos, for the whole order
+                   ADD COLUMN IF NOT EXISTS discount NUMERIC(12,2) DEFAULT 0,   -- special discount in pesos, for the whole order
+                   ADD COLUMN IF NOT EXISTS cancel_reason TEXT;                 -- only on a cancelled order; the note stays as it was
 CREATE INDEX IF NOT EXISTS orders_date_idx ON orders (order_date);
 CREATE UNIQUE INDEX IF NOT EXISTS orders_form_id_idx ON orders (form_id);
 CREATE TABLE IF NOT EXISTS products (
@@ -526,8 +527,8 @@ app.jinja_env.filters["state"] = lambda o: CANCELLED if o["deleted_at"] else sta
 PHONE_CHARS = re.compile(r"[0-9+()\- ]+")
 # Plain amounts only: Decimal() alone would also read "1e5" as 100,000.
 AMOUNT = re.compile(r"[0-9]+(\.[0-9]{0,2})?|\.[0-9]{1,2}")
-LIMITS = {"customer_name": 100, "address": 300, "note": 2000}
-LIMIT_NAMES = {"customer_name": "Customer name", "address": "Delivery address", "note": "Note"}
+LIMITS = {"customer_name": 100, "address": 300, "note": 2000, "cancel_reason": 2000}
+LIMIT_NAMES = {"customer_name": "Customer name", "address": "Delivery address", "note": "Note", "cancel_reason": "Reason"}
 MAX_AMOUNT = 10_000_000
 MAX_QTY = 10_000
 MAX_LINES = 50
@@ -615,8 +616,10 @@ def form_order(old=None, old_lines=()):
     On errors, data keeps what was typed so the form can show it again."""
     f = request.form
     d = {k: f.get(k, "").strip().replace("\r\n", "\n") for k in
-         ("customer_name", "contact", "address", "order_date", "order_time", "note")}
+         ("customer_name", "contact", "address", "order_date", "order_time", "note", "cancel_reason")}
     d["status"] = f.get("status", "") if old else "pending"      # every new booking starts pending
+    if d["status"] != CANCELLED:
+        d["cancel_reason"] = ""
     errors = []
     if not (d["customer_name"] and d["order_date"]):
         errors.append("Customer and date are required.")
@@ -823,7 +826,7 @@ def orders():
     filters = {k: v for k, v in (("q", search), ("from", start), ("to", end), ("status", status),
                                  ("product", ids)) if v}
     return render_template("orders.html", orders=rows, statuses=STATUSES, products=products, ids=ids,
-                           q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day,
+                           q=search, start=start, end=end, status=status, totals=totals, filters=filters, day=day, count=count,
                            shown=shown, today=local_today().isoformat(), page=page, last=last)
 
 def get_order(oid, lock=False, deleted=False):
@@ -857,11 +860,14 @@ def fingerprint(o, lines):
     said += [money(o[k]) for k in ("total", "delivery_fee", "down_payment")]
     if o["discount"]:
         said.append(money(o["discount"]))
+    if o["cancel_reason"]:
+        said.append(["reason", o["cancel_reason"]])
     said += [[ln["product_id"], money(ln["unit_price"]), ln["qty"]] for ln in lines]
     return hashlib.sha256(repr(said).encode()).hexdigest()[:16]
 
 ORDER_FIELDS = [("customer_name", "Customer", plain), ("contact", "Contact", plain), ("address", "Delivery address", plain),
                 ("order_date", "Date", mdy), ("order_time", "Time", ampm), ("items", "Products", plain), ("note", "Note", plain),
+                ("cancel_reason", "Reason", plain),
                 ("total", "Price", peso), ("discount", "Special discount", peso), ("delivery_fee", "Delivery fee", peso), ("down_payment", "Down payment", peso)]
 STATUS_FIELD = ("status", "Status", status_name)
 
@@ -887,13 +893,13 @@ def show_form(o, lines, old=None, old_lines=(), **hidden):
 
 @app.route("/orders/<int:oid>")
 @login_required
-def order_detail(oid, note=None):
-    """note = what was typed in the Cancel order box, shown again after a mistake."""
+def order_detail(oid, reason=None):
+    """reason = what was typed in the Cancel order box, shown again after a mistake."""
     o, lines = get_order(oid, deleted=session["role"] == "admin")
     made = db().execute("SELECT who FROM activity WHERE kind='order' AND ref=%s AND action='created'", (oid,)).fetchone()
     changed = db().execute("SELECT at, who FROM activity WHERE kind='order' AND ref=%s AND action<>'created' "
                            "ORDER BY id DESC LIMIT 1", (oid,)).fetchone()
-    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]), note=note,
+    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]), reason=reason,
                            seen=fingerprint(o, lines),
                            made_by=made["who"] if made else None, changed=changed)
 
@@ -962,7 +968,7 @@ def order_new():
     return show_form(blank | {"status": "pending", "order_date": pre.isoformat(), "delivery_fee": 0, "down_payment": 0},
                      [], form_id=secrets.token_hex(16))
 
-WHY = "Write in the note why this order is cancelled."
+WHY = "Type the reason why this order is cancelled."
 
 @app.route("/orders/<int:oid>/edit", methods=["GET", "POST"])
 @login_required
@@ -978,25 +984,32 @@ def order_edit(oid):
         return final
     seen, now, status_was = request.form.get("seen"), fingerprint(o, lines), request.form.get("status_was")
     # Status left alone in the form: keep the current one, which a viewer may have moved meanwhile.
+    cancelled_since = d["status"] == status_was and o["status"] == CANCELLED != status_was
     if d["status"] == status_was:
+        if cancelled_since:                 # the box for the reason was not on their screen
+            d["cancel_reason"] = o["cancel_reason"] or ""
         d["status"] = status_was = o["status"]
-    if d["status"] == CANCELLED and not d["note"]:
+        if d["status"] != CANCELLED:        # restored meanwhile
+            d["cancel_reason"] = ""
+    if d["status"] == CANCELLED and not d["cancel_reason"]:
         errors.append(WHY)
     if errors:
         for e in errors:
             flash(e, "bad")
         return show_form(d, d["typed_lines"], o, lines, seen=seen, status_was=status_was), 400
     # Changed since this form was opened, and not by this very form being sent twice.
-    if seen and seen != now and fingerprint(d, d["lines"]) != now:
-        flash("Not saved: someone else changed this order while you had it open. What you typed is still here. "
+    if cancelled_since or (seen and seen != now and fingerprint(d, d["lines"]) != now):
+        flash("Not saved: someone else cancelled this order while you had it open. What you typed is still here. "
+              "Saving again saves it, and the order stays cancelled." if cancelled_since else
+              "Not saved: someone else changed this order while you had it open. What you typed is still here. "
               "Saving again replaces their changes.", "bad")
         if other := saved_now(o, d):
             flash(f"The saved order now has: {other}", "bad")
         return show_form(d, d["typed_lines"], o, lines, seen=now, status_was=status_was), 409
     db().execute("""UPDATE orders SET customer_name=%s,contact=%s,address=%s,order_date=%s,
-        order_time=%s,items=%s,total=%s,discount=%s,delivery_fee=%s,down_payment=%s,note=%s,status=%s WHERE id=%s""",
+        order_time=%s,items=%s,total=%s,discount=%s,delivery_fee=%s,down_payment=%s,note=%s,cancel_reason=%s,status=%s WHERE id=%s""",
         (d["customer_name"], d["contact"], d["address"], d["order_date"], d["order_time"], d["items"],
-         d["total"], d["discount"], d["delivery_fee"], d["down_payment"], d["note"], d["status"], oid))
+         d["total"], d["discount"], d["delivery_fee"], d["down_payment"], d["note"], d["cancel_reason"] or None, d["status"], oid))
     db().execute("DELETE FROM order_items WHERE order_id=%s", (oid,))
     save_lines(oid, d["lines"])
     changes = before_after(o, d, [*ORDER_FIELDS, STATUS_FIELD])
@@ -1017,24 +1030,24 @@ def order_edit(oid):
 @login_required
 @admin_required
 def order_cancel(oid):
-    """Off the calendar and out of the sales. The note says why; the order stays in the orders list."""
+    """Off the calendar and out of the sales, with a reason. The order and its note stay in the orders list."""
     o, lines = get_order(oid, lock=True)
     if final := locked(o):
         return final
-    note = request.form.get("note", "").strip().replace("\r\n", "\n")
+    reason = request.form.get("cancel_reason", "").strip().replace("\r\n", "\n")
     if o["status"] == CANCELLED:
         flash("This order is already cancelled.")
         return redirect(url_for("order_detail", oid=oid))
-    if not note or len(note) > LIMITS["note"]:
-        flash(WHY if not note else f"Note is too long (max {LIMITS['note']} characters).", "bad")
-        return order_detail(oid, note), 400
-    if request.form.get("seen") not in (None, fingerprint(o, lines)):       # their new note would be lost
+    if not reason or len(reason) > LIMITS["cancel_reason"]:
+        flash(WHY if not reason else f"Reason is too long (max {LIMITS['cancel_reason']} characters).", "bad")
+        return order_detail(oid, reason), 400
+    if request.form.get("seen") not in (None, fingerprint(o, lines)):       # it may be about what the order said before
         flash("Not cancelled: someone else changed this order while you had it open. This is how it is now. "
               "To cancel it, press Cancel order again.", "bad")
-        return order_detail(oid, note), 409
-    db().execute("UPDATE orders SET status=%s, note=%s WHERE id=%s", (CANCELLED, note, oid))
+        return order_detail(oid, reason), 409
+    db().execute("UPDATE orders SET status=%s, cancel_reason=%s WHERE id=%s", (CANCELLED, reason, oid))
     log("cancelled", "order", oid, o["customer_name"],
-        before_after(o, {**o, "note": note, "status": CANCELLED}, [*ORDER_FIELDS, STATUS_FIELD]))
+        before_after(o, {**o, "cancel_reason": reason, "status": CANCELLED}, [*ORDER_FIELDS, STATUS_FIELD]))
     db().commit()
     say_status(o["customer_name"], CANCELLED)
     return redirect(url_for("order_detail", oid=oid))
@@ -1043,10 +1056,11 @@ def order_cancel(oid):
 @login_required
 @admin_required
 def order_restore(oid):
-    """A cancelled order starts again as pending; one deleted in an older version gets its own status back."""
+    """A cancelled order starts again as pending, without its reason (the activity log keeps it);
+    one deleted in an older version gets its own status back."""
     o, _ = get_order(oid, lock=True, deleted=True)
     if o["deleted_at"] or o["status"] == CANCELLED:
-        db().execute("UPDATE orders SET deleted_at=NULL, status=%s WHERE id=%s",
+        db().execute("UPDATE orders SET deleted_at=NULL, cancel_reason=NULL, status=%s WHERE id=%s",
                      ("pending" if o["status"] == CANCELLED else o["status"], oid))
         log("restored", "order", oid, o["customer_name"],
             [] if o["deleted_at"] else [f"Status: {CANCELLED} → pending"])

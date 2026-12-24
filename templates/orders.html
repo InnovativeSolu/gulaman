@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Orders{% if day %} &mdash; {{ day|mdy }}{% endif %}</h1>
 <form class="filters" method="get">
-  <input type="search" name="q" maxlength="100" value="{{ q }}" placeholder="Customer or contact" aria-label="Search customer or contact" enterkeyhint="search">
+  <input type="search" name="q" maxlength="100" value="{{ q }}" placeholder="Customer or contact" aria-label="Search customer or contact" enterkeyhint="search" autocomplete="off">
   <details class="filterbox">
     <summary class="btn"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Filters{% if shown %} <span class="count" aria-label="{{ shown|length }} on">{{ shown|length }}</span>{% endif %}</summary>
     <div class="card filterpanel">
@@ -30,11 +30,13 @@
       {% endif %}
       <div class="actions">
         <button type="submit">Apply</button>
-        <a class="btn" href="{{ url_for('orders', q=q or None) }}">Clear</a>
+        <a class="btn" id="clear" href="{{ url_for('orders', q=q or None) }}">Clear</a>
       </div>
     </div>
   </details>
 </form>
+{# app.js puts new results in here while someone types in the search box #}
+<div id="results" data-count="{{ count }}">
 {% if shown %}<p class="shown">Showing: {{ shown|join(' · ') }}</p>{% endif %}
 {% if totals %}
 <section class="card totals" aria-label="Quantity of each chosen product">
@@ -63,8 +65,9 @@
 </table>
 </div>
 {{ pager('orders', page, last, filters) }}
-{% include "_order_modal.html" %}
 {% else %}
-<p class="empty-state">{% if day and filters|length == 2 %}No orders on {{ day|mdy }}.{% elif filters %}No orders match. <a href="{{ url_for('orders') }}">Show every order</a>{% else %}No orders yet.{% endif %}</p>
+<p class="empty-state">{% if day and filters|length == 2 %}No orders yet.{% elif filters %}No orders match. <a href="{{ url_for('orders') }}">Show every order</a>{% else %}No orders yet.{% endif %}</p>
 {% endif %}
+</div>
+{% include "_order_modal.html" %}
 {% endblock %}

@@ -31,7 +31,10 @@
   </tbody>
 </table>
 <section class="card dayorders">
-  <h2>{{ 'Orders on ' ~ day|mdy if day else 'Upcoming orders' }}</h2>
+  <div class="dayhead">
+    <h2>{{ 'Orders on ' ~ day|mdy if day else 'Upcoming orders' }}</h2>
+    {% if session.get('role') == 'admin' %}<a class="btn primary plus" data-open href="{{ url_for('order_new', date=day or None) }}" aria-label="New order" title="New order">+</a>{% endif %}
+  </div>
   {% if orders %}
   <ul>
     {% for o in orders %}
@@ -44,14 +47,13 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">{{ 'No orders on ' ~ day|mdy if day else 'No upcoming orders' }}.</p>
+  <p class="muted">{{ 'No orders yet' if day else 'No upcoming orders' }}.</p>
   {% endif %}
   <div class="more">
     {% if day %}{% if count > orders|length %}<a href="{{ url_for('orders', **{'from': day, 'to': day}) }}">See all {{ '{:,}'.format(count) }} orders</a>{% endif %}
     <a href="{{ url_for('calendar_view', year=year, month=month) }}">Upcoming orders</a>
     {% else %}{% if count > orders|length %}<a href="{{ url_for('orders', **{'from': today}) }}">See all orders from today</a>{% endif %}
     <span class="muted">Tap a day to see its orders.</span>{% endif %}
-    {% if session.get('role') == 'admin' %}<a class="btn primary" data-open href="{{ url_for('order_new', date=day or None) }}">+ New order</a>{% endif %}
   </div>
 </section>
 {% include "_order_modal.html" %}

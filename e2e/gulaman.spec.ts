@@ -371,6 +371,121 @@ test.describe("admin", () => {
     });
   });
 
+  test("the search shows orders while typing, and all of them again when it is cleared", async ({ page }, info) => {
+    const box = page.getByLabel("Search customer or contact"), names = page.locator("[data-order] a");
+    const asked: string[] = [];
+    page.on("request", r => { if (/\/orders\?/.test(r.url()) && r.resourceType() === "fetch") asked.push(new URL(r.url()).search); });
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08&page=1");
+    await expect(names).toHaveText(["Ana Reyes", "Ben Santos"]);
+    await page.evaluate(() => { (window as any).same = true; });
+    await box.pressSequentially("ben", { delay: 40 });
+    await expect(names).toHaveText(["Ben Santos"]);
+    await expect(box).toBeFocused();                                            // typing goes on: the page did not reload
+    expect(await page.evaluate(() => (window as any).same)).toBe(true);
+    expect(asked).toEqual(["?from=2027-01-08&to=2027-01-08&q=ben"]);            // one question for three letters, filter kept
+    await expect(page).toHaveURL(/from=2027-01-08&to=2027-01-08&q=ben$/);
+    await expect(page.locator(".unseen")).toHaveText("1 order");
+    await page.locator(".filterbox > summary").click();
+    await expect(page.getByRole("link", { name: "Clear" })).toHaveAttribute("href", "/orders?q=ben");
+    await page.keyboard.press("Escape");
+    await names.click();                                                        // found orders open as always
+    const modal = page.locator("#order-modal");
+    await expect(modal.getByRole("heading", { level: 1 })).toHaveText("Ben Santos");
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeHidden();
+    await expect(page).toHaveURL(/&q=ben$/);
+    await box.fill("nobody at all");
+    await expect(page.locator(".empty-state")).toContainText("No orders match.");
+    await checkPage(page, info, "admin-search-live-empty");
+    await box.fill("");
+    await expect(names).toHaveText(["Ana Reyes", "Ben Santos"]);
+    await expect(page).toHaveURL(/to=2027-01-08$/);
+    await box.fill("ana");
+    await expect(names).toHaveText(["Ana Reyes"]);
+    await page.reload();
+    await expect(names).toHaveText(["Ana Reyes"]);
+    await expect(box).toHaveValue("ana");
+    await page.goto("/analytics");
+    await page.goBack();
+    await expect(box).toHaveValue("ana");
+    await expect(names).toHaveText(["Ana Reyes"]);
+  });
+
+  test("search: a slow answer never replaces a newer one, and a lost connection is said", async ({ page, context }) => {
+    const box = page.getByLabel("Search customer or contact"), names = page.locator("[data-order] a");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
+    await page.route(/[?&]q=ana$/, async route => {
+      await new Promise(r => setTimeout(r, 1500));
+      await route.continue().catch(() => {});
+    });
+    await box.fill("ana");
+    await expect(page.locator("#results")).toHaveAttribute("aria-busy", "true");
+    await box.fill("ben");
+    await expect(names).toHaveText(["Ben Santos"]);
+    await page.waitForTimeout(1600);
+    await expect(names).toHaveText(["Ben Santos"]);
+    await expect(page.locator("#results")).not.toHaveAttribute("aria-busy");
+    await context.setOffline(true);
+    await box.fill("reyes");
+    await expect(page.locator("#results .flash.bad")).toHaveText("Search did not work: no connection. Try again.");
+    await context.setOffline(false);
+    await box.fill("reye");
+    await expect(names).toHaveText(["Ana Reyes"]);
+    await expect(page.locator("#results .flash")).toHaveCount(0);
+  });
+
+  test("search: an order opened right after typing stays open, and Back still closes it", async ({ page }) => {
+    const box = page.getByLabel("Search customer or contact"), names = page.locator("[data-order] a"), modal = page.locator("#order-modal");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
+    await box.fill("ben");
+    await names.first().click();                                                // within the pause: the list has not changed yet
+    await expect(modal.getByRole("heading", { level: 1 })).toHaveText("Ana Reyes");
+    await page.waitForTimeout(700);
+    await expect(names).toHaveCount(2);                                         // waits
+    await page.goBack();
+    await expect(modal).toBeHidden();
+    await expect(names).toHaveText(["Ben Santos"]);                             // and now it searches
+    await expect(page).toHaveURL(/\/orders\?from=2027-01-08&to=2027-01-08&q=ben$/);
+  });
+
+  test("search: still works after Forward, and after Enter was pressed too early", async ({ page }) => {
+    const box = page.getByLabel("Search customer or contact"), names = page.locator("[data-order] a"), modal = page.locator("#order-modal");
+    await page.goto("/orders?from=2027-01-08&to=2027-01-08");
+    await names.first().click();
+    await expect(modal.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeHidden();
+    await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
+    await page.evaluate(() => history.forward());                               // to the step of the order that was closed
+    await page.waitForTimeout(300);
+    await box.fill("ben");
+    await expect(names).toHaveText(["Ben Santos"]);
+    await names.first().click();                                                // opening and Back work as before
+    await expect(modal.getByRole("heading", { level: 1 })).toHaveText("Ben Santos");
+    await page.goBack();
+    await expect(modal).toBeHidden();
+    await expect(page).toHaveURL(/\/orders\?.*q=ben$/);
+    // Enter while the answer is on its way; the page is then shown again as it was, as Safari and Firefox do on Back.
+    await page.route(/[?&]q=ana/, async route => {
+      if (route.request().resourceType() === "document") return route.fulfill({ status: 204 });          // stay here
+      await new Promise(r => setTimeout(r, 800));
+      await route.continue().catch(() => {});
+    });
+    await box.fill("ana");
+    await expect(page.locator("#results")).toHaveAttribute("aria-busy", "true");
+    await box.press("Enter");
+    await expect(page.locator("#results")).not.toHaveAttribute("aria-busy");
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await expect(names).toHaveText(["Ana Reyes"]);
+  });
+
+  test("search: a login that has ended goes to the login page", async ({ page, context }) => {
+    await page.goto("/orders");
+    await context.clearCookies();
+    await page.getByLabel("Search customer or contact").fill("ben");
+    await expect(page).toHaveURL(/\/login/);
+  });
+
   test("phone: the first orders are on the screen without scrolling", async ({ page }) => {
     test.skip(page.viewportSize()!.width > 600, "phone only");
     for (const [url, share] of [["/orders", 0.5], ["/orders?product=1&product=2", 0.65]] as const) {
@@ -442,7 +557,7 @@ test.describe("admin", () => {
     await modal.getByRole("button", { name: "Save changes" }).click();
     await expect(page.locator("main > .flash")).toContainText("Order updated.");
     await expect(card.getByRole("heading")).toHaveText("Orders on 01/08/2027");          // still the same day
-    await card.getByRole("link", { name: "+ New order" }).click();
+    await card.getByRole("link", { name: "New order" }).click();
     await expect(modal.locator('[name="order_date"]')).toHaveValue("2027-01-08");
   });
 
@@ -577,13 +692,13 @@ test.describe("admin", () => {
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("body")).toContainText("₱200.00");
     await page.locator("summary", { hasText: "Cancel order" }).click();
-    const note = page.getByLabel("Note: why is it cancelled?"), yes = page.getByRole("button", { name: "Yes, cancel this order" });
+    const reason = page.getByLabel("Reason"), yes = page.getByRole("button", { name: "Yes, cancel this order" });
     await yes.click();
-    await expect(page.locator(".cancel .error")).toHaveText("Write why this order is cancelled.");
-    await note.fill("   ");
+    await expect(page.locator(".cancel .error")).toHaveText("Type the reason.");
+    await reason.fill("   ");
     await yes.click();
-    await expect(page.locator(".cancel .error")).toHaveText("Write why this order is cancelled.");
-    await note.fill("They backed out");
+    await expect(page.locator(".cancel .error")).toHaveText("Type the reason.");
+    await reason.fill("They backed out");
     await yes.click();
     await expect(page.locator("main > .flash.cancelled")).toHaveText(/'s order marked as cancelled\.$/);
     await expect(page.locator("main")).toContainText("They backed out");
@@ -605,7 +720,7 @@ test.describe("viewer", () => {
     expect((await page.request.get("/orders/new")).status()).toBe(403);
     expect((await page.request.get("/products")).status()).toBe(403);
     expect((await page.request.get("/analytics")).status()).toBe(403);
-    expect((await page.request.post("/orders/1/cancel", { form: { note: "x" } })).status()).toBe(403);
+    expect((await page.request.post("/orders/1/cancel", { form: { cancel_reason: "x" } })).status()).toBe(403);
   });
 
   test("logout, then Back does not show orders", async ({ page, context }) => {

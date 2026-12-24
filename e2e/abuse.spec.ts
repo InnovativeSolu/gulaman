@@ -93,10 +93,11 @@ test.describe("admin", () => {
   test("saving an order cancelled in another tab does not bring it back", async ({ page }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
-    await page.request.post(`/orders/${id}/cancel`, { form: { note: "They backed out" } });
+    await page.request.post(`/orders/${id}/cancel`, { form: { cancel_reason: "They backed out" } });
     const [res] = await Promise.all([page.waitForResponse(r => r.request().method() === "POST"), page.click(SAVE)]);
-    expect(res.status()).toBe(400);
-    await expect(page.locator("main > .flash.bad")).toContainText("why this order is cancelled");
+    expect(res.status()).toBe(409);
+    await expect(page.locator("main > .flash.bad")).toContainText("someone else cancelled this order");
+    await expect(page.getByLabel("Reason")).toHaveValue("They backed out");
     await page.goto(`/orders/${id}`);
     await expect(page.locator("main")).toContainText("They backed out");
   });

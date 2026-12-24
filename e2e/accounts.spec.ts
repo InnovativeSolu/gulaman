@@ -83,9 +83,9 @@ test("activity: says who changed what, and an order opens in the modal", async (
   await expect(page.locator(".activity > li")).toHaveCount(2);
   await page.locator(".activity a").first().click();
   await modal.locator("summary", { hasText: "Cancel order" }).click();
-  await modal.getByLabel("Note: why is it cancelled?").fill("Wrong day");
+  await modal.getByLabel("Reason").fill("Wrong day");
   await modal.getByRole("button", { name: "Yes, cancel this order" }).click();
   await expect(first).toContainText("admin cancelled order");
-  await expect(first).toContainText("Note: empty → Wrong day");
+  await expect(first).toContainText("Reason: empty → Wrong day");
   tidyUp(name);
 });

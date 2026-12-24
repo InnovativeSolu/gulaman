@@ -203,7 +203,7 @@ var EMPTY = {
   customer_name: "Type the customer's name.", contact: "Type the contact number.", order_date: "Choose a date.",
   product_id: "Choose a product.", qty: "Type how many.", price: "Type a price, or tick Free.",
   delivery_fee: "Type the delivery fee, or 0 if it's free.", down_payment: "Type the down payment, or 0 if there is none yet.",
-  name: "Type the product's name.", username: "Type the username.", password: "Type the password.", note: "Write why this order is cancelled."
+  name: "Type the product's name.", username: "Type the username.", password: "Type the password.", cancel_reason: "Type the reason."
 };
 function wrong(f) {
   var v = f.validity, date = f.type === "date";
@@ -223,7 +223,7 @@ function rules(form) {
     var t = f.value, says = "";
     if (f.name === "customer_name" || (f.name === "name" && f.closest(".product")))
       says = t && !t.trim() ? EMPTY[f.name] : t && !/\p{L}/u.test(t) ? "Use at least one letter." : "";
-    else if (f.name === "note") says = f.required && t && !t.trim() ? EMPTY.note : "";
+    else if (f.name === "cancel_reason") says = t && !t.trim() ? EMPTY.cancel_reason : "";
     else if (f.name === "price" && f.closest(".product"))       // one that was free already may stay so
       says = t && !Number(t) && !("wasFree" in f.dataset) ? "More than 0. To give it away, tick Free in the order." : "";
     else if (f.name === "price") says = t && !Number(t) && !f.readOnly ? "Tick Free if it costs nothing." : "";
@@ -413,17 +413,18 @@ function setUpOrderForm(form) {
     update();
     if (keyed !== e.target) merge(row);
   });
-  // Delivered is final, so ask before saving it. Cancelled needs a note that says why.
+  // Delivered is final, so ask before saving it. Cancelled needs a reason; its box is only there for that status.
   function askIfFinal() {
-    var status = form.elements.status;
-    form.elements.note.required = !!status && status.value === "cancelled";
-    if (!status || status.value !== "delivered") { delete form.dataset.confirm; return; }
+    var status = form.elements.status, reason = form.elements.cancel_reason;
+    if (!status) return;                       // a new order
+    reason.required = status.value === "cancelled";
+    reason.disabled = reason.closest("label").hidden = !reason.required;
+    if (status.value !== "delivered") { delete form.dataset.confirm; return; }
     form.dataset.confirm = "Save this order as delivered?";
     form.dataset.more = "It can't be edited or cancelled after that.";
     form.dataset.yes = "Save as delivered";
   }
   form.addEventListener("change", askIfFinal);
-  askIfFinal();
   form.addEventListener("input", update);
   form.addEventListener("click", function (e) {
     if (e.target.closest("[data-add-line]")) {
@@ -435,7 +436,7 @@ function setUpOrderForm(form) {
     } else return;
     update();
   });
-  form.readAgain = function () { readFree(); update(); };
+  form.readAgain = function () { readFree(); askIfFinal(); update(); };
   form.readAgain();
 }
 setUpOrderForm(document.querySelector("form.order"));
@@ -583,19 +584,77 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   });
 })();
 
+// Orders: searches while someone types, after a short pause. The filters that are on stay on. Enter still sends the form.
+(function () {
+  var results = document.getElementById("results"), box = document.querySelector('.filters [name="q"]');
+  if (!results || !window.fetch || !window.AbortController) return;
+  var timer, asking = null, failed = false, said = document.createElement("p");
+  said.className = "unseen";                   // for screen readers
+  said.setAttribute("role", "status");
+  results.after(said);
+  function later() { clearTimeout(timer); timer = setTimeout(search, 300); }
+  function search() {
+    var modal = document.getElementById("order-modal"), to = new URL(location), q = box.value.trim();
+    // An open order has its own step in the browser's history: wait until it is closed.
+    if (modal.open || (history.state && history.state.modal)) return later();
+    if (q === (to.searchParams.get("q") || "").trim() && !failed) return;
+    to.searchParams.delete("page");
+    if (q) to.searchParams.set("q", q); else to.searchParams.delete("q");
+    history.replaceState(history.state, "", to);         // so Back, reloading and closing an order come back to it
+    if (asking) asking.abort();                          // an older answer must not replace a newer one
+    var mine = asking = new AbortController();
+    var slow = setTimeout(function () { mine.abort(); }, 30000);
+    results.setAttribute("aria-busy", "true");
+    function finish(problem) {
+      clearTimeout(slow);
+      if (mine !== asking) return;
+      asking = null;
+      failed = !!problem;
+      results.removeAttribute("aria-busy");
+      if (!problem) return;
+      results.querySelectorAll(".flash").forEach(function (m) { m.remove(); });
+      results.prepend(message("Search did not work: " + problem));
+    }
+    fetch(to, { redirect: "manual", signal: mine.signal }).then(function (r) {
+      if (r.type === "opaqueredirect") return location.reload();                 // the login has ended
+      return r.text().then(function (html) {
+        if (mine !== asking) return;
+        var page = new DOMParser().parseFromString(html, "text/html"), fresh = page.getElementById("results");
+        if (!fresh) return finish("something went wrong. Try again.");
+        results.replaceChildren.apply(results, fresh.childNodes);
+        document.getElementById("clear").href = page.getElementById("clear").getAttribute("href");
+        said.textContent = fresh.dataset.count === "1" ? "1 order" : fresh.dataset.count + " orders";
+        finish();
+      });
+    }).catch(function () { finish("no connection. Try again."); });
+  }
+  box.addEventListener("input", later);
+  box.form.addEventListener("submit", function () {      // Enter or Apply: a whole new page comes
+    clearTimeout(timer);
+    if (!asking) return;
+    var old = asking;
+    asking = null;
+    old.abort();
+    failed = true;                                       // coming back to this page: search again
+    results.removeAttribute("aria-busy");
+  });
+  window.addEventListener("pageshow", later);            // Back: the browser may put back what was typed
+})();
+
 // Orders list and calendar: a click anywhere on an order opens it in a modal. Its Edit button and the calendar's
-// "+ New order" (a[data-open]) show their form in the same modal.
+// + button (a[data-open]) show their form in the same modal.
 // The modal shows the normal page, so without JavaScript the link simply goes there.
 (function () {
   var modal = document.getElementById("order-modal");
   if (!modal || !modal.showModal) return;       // old browsers: the link opens the page itself
-  var body = modal.querySelector(".modal-body"), list = document.querySelector(".listbox");
+  var body = modal.querySelector(".modal-body");
+  function listBox() { return document.querySelector(".listbox"); }              // a search replaces it
   // After a save the list comes back where it was, not at the top.
   // (The calendar has a short list without a box of its own.)
-  if (list) list.scrollTop = sessionStorage.getItem("listTop") || 0;
+  if (listBox()) listBox().scrollTop = sessionStorage.getItem("listTop") || 0;
   sessionStorage.removeItem("listTop");
   function refresh(to) {                       // to = another page to show instead
-    if (list) sessionStorage.setItem("listTop", list.scrollTop);
+    if (listBox()) sessionStorage.setItem("listTop", listBox().scrollTop);
     if (unsaved) sessionStorage.setItem("unsaved", unsaved);
     stepBack(function () { if (to) location.assign(to); else location.reload(); });
   }
@@ -623,7 +682,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
       if (asked && asked.open) { asked.close(); return reveal(); }      // Back while a question is open: no
       if (typed()) reveal();                   // stay here while asking
       close();
-    }
+    } else if (atModal()) stepBack();          // Forward, to an order that was closed: there is nothing to show
   });
   modal.addEventListener("close", function () { if (!modal.open) stepBack(); });
   if (atModal()) stepBack();                   // the page was reloaded with the modal open
