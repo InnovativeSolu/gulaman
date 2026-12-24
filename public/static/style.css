@@ -188,7 +188,7 @@ html:not(.js) .js-only{display:none}
 [aria-invalid]{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
 /* the other boxes in the row stay level: 33px = the line of text above a box */
 .line:has(.error),.product:has(.error){align-items:start}
-.line:has(.error) .line-remove,.product:has(.error) .check,.product:has(.error) button{margin-top:33px}
+.line:has(.error) .line-remove,.line:has(.error) .check,.product:has(.error) .check,.product:has(.error) button{margin-top:33px}
 /* login: the eye in the password box */
 label[for]{margin-bottom:0}
 .secret{position:relative;margin-bottom:12px}
@@ -199,9 +199,10 @@ label[for]{margin-bottom:0}
 /* order form: product rows */
 fieldset{border:1px solid var(--control);border-radius:12px;padding:4px 16px 16px;margin:16px 0;min-width:0}
 legend{padding:0 8px;color:var(--muted);font-size:.875rem}
-.line{display:grid;grid-template-columns:minmax(0,1fr) 104px 128px 44px;gap:0 12px;align-items:end}
+.line{display:grid;grid-template-columns:minmax(0,1fr) 88px 116px auto 44px;gap:0 12px;align-items:end}
 .line label{margin:8px 0}
-.line-remove{padding:0;font-size:1.25rem;margin-bottom:8px}
+.line .check{white-space:nowrap}
+.line-remove{width:44px;padding:0;font-size:1.25rem;margin-bottom:8px}
 .line:only-child .line-remove{visibility:hidden}
 .lines>.btn{margin-top:8px}
 .discount{max-width:256px;margin-bottom:0}
@@ -229,9 +230,15 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 .check{display:flex;align-items:center;gap:8px;min-height:44px}
 .check input{flex:none;width:20px;min-height:44px;margin:0;accent-color:var(--accent)}
 @media (max-width:600px){
-  .line{grid-template-columns:minmax(0,3fr) minmax(0,4fr) 44px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
-  .line-product{grid-column:1/-1}
+  .line{grid-template-columns:minmax(0,3fr) minmax(0,4fr) auto;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+  .line-product{grid-column:1/3}
+  .line-remove{grid-area:1/3;justify-self:end}       /* beside the product; Free is below it, beside the price */
   .line input{padding-inline:8px}
+}
+@media (max-width:359px){
+  .line-price{grid-column:2/4}
+  .line .check.line-free{grid-column:1/-1;margin:0}
+  .lines>.btn{white-space:normal}
 }
 @media (max-width:760px){
   /* name and Delete, price and Free */
@@ -245,7 +252,8 @@ input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
   .listbox{max-height:65vh;max-height:65dvh;overflow-y:auto;padding:8px;background:var(--empty)}
   .listbox .list tr:last-child{margin-bottom:0}
   .products>button{width:100%}
-  .product button,.lines>.btn{padding:8px 12px;white-space:nowrap}
+  .product button,.lines>.btn{padding:8px 12px}
+  .product button{white-space:nowrap}
   /* admin menu on one row */
   header{gap:0 16px;position:relative}
   header{padding-bottom:0}

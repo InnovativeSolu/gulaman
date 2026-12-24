@@ -2,10 +2,11 @@
 {% block content %}
 <div class="card">
   <h1>{{ o['customer_name'] }}</h1>
-  <p class="muted">{{ o['order_date']|mdy }} {{ o['order_time']|ampm }} &middot;
-     <span class="pill {{ o|state }}">{{ o|state }}</span></p>
+  <p><span class="pill {{ o|state }}">{{ o|state }}</span></p>
   {% if o|state == 'cancelled' %}<p class="muted">This order is cancelled. It is not on the calendar or in the sales.</p>{% endif %}
   <dl>
+    <dt>Delivery date</dt><dd>{{ o['order_date']|mdy }}</dd>
+    <dt>Delivery time</dt><dd>{{ o['order_time']|ampm or '—' }}</dd>
     <dt>Contact</dt><dd>{{ o['contact'] or '—' }}</dd>
     <dt>Delivery address</dt><dd>{{ o['address'] or '—' }}</dd>
     <dt>Note</dt><dd>{{ o['note'] or '—' }}</dd>

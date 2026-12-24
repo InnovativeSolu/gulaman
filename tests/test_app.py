@@ -267,7 +267,7 @@ def test_order_with_several_products(app, admin, viewer):
 
 
 def test_same_product_twice_with_different_prices_is_refused(app, admin):
-    r = admin.post("/orders/new", data={**ORDER, "product_id": ["1", "1"], "qty": ["1", "1"], "price": ["300", "0"]})
+    r = admin.post("/orders/new", data={**ORDER, "product_id": ["1", "1"], "qty": ["1", "1"], "price": ["300", "299"]})
     assert r.status_code == 400 and b"Gulaman is there twice with different prices" in r.data and rows(app) == []
     r = admin.post("/orders/new", data={**ORDER, "product_id": ["1", "1"], "qty": ["6000", "6000"], "price": ["1", "1"]})
     assert r.status_code == 400 and b"Quantity of Gulaman" in r.data
@@ -659,6 +659,89 @@ def test_order_with_a_free_product(app, admin):
     assert rows(app)[0]["total"] == 600 and rows(app, "order_items")[-1]["unit_price"] == 0
 
 
+def _lines(app):
+    return [(ln["product_name"], ln["qty"], str(ln["unit_price"])) for ln in rows(app, "order_items")]
+
+
+def test_some_paid_and_one_free_of_the_same_product(app, admin, viewer):
+    both = {**ORDER, "product_id": ["1", "1", "1"], "qty": ["10", "1", "2"], "price": ["300", "0", "0.00"], "gift": ["", "1", "1"]}
+    _add(admin, **both)
+    (o,) = rows(app)
+    assert o["items"] == "10 × Gulaman, 3 × Gulaman (free)" and o["total"] == 3000
+    assert _lines(app) == [("Gulaman", 10, "300.00"), ("Gulaman", 3, "0.00")]
+    html = re.sub(r"\s+", " ", viewer.get("/orders/1").text)
+    assert "10 × Gulaman <span class=\"muted\">at ₱300.00</span></dt><dd>₱3,000.00</dd>" in html
+    assert "3 × Gulaman </dt><dd>FREE</dd>" in html
+    assert "Products: 10 × Gulaman, 3 × Gulaman (free)" in admin.get("/activity").text
+    # opened and saved again: nothing changes
+    form = admin.get("/orders/1/edit")
+    assert re.findall(r'name="price" value="([^"]*)"', form.text)[:2] == ["300.00", "0.00"]
+    assert admin.post("/orders/1/edit", data={**both, "seen": _hidden(form, "seen")}).status_code == 302
+    assert rows(app)[0]["total"] == 3000 and len(rows(app, "activity")) == 1
+
+
+def test_a_product_in_an_order_can_be_made_free_and_paid_again(app, admin):
+    _add(admin, down_payment="0")
+    free, paid = {**ORDER, "down_payment": "0", "price": "0", "gift": "1"}, {**ORDER, "down_payment": "0"}
+    r = admin.post("/orders/1/edit", data={**free, "gift": ""})                             # 0, but Free is not ticked
+    assert r.status_code == 400 and "The price of Gulaman is ₱300.00" in r.text and rows(app)[0]["total"] == 600
+    assert admin.post("/orders/1/edit", data=free).status_code == 302
+    assert rows(app)[0]["total"] == 0 and rows(app)[0]["items"] == "2 × Gulaman (free)"
+    log = rows(app, "activity")[-1]["changes"]
+    assert "Products: 2 × Gulaman → 2 × Gulaman (free)" in log and "Price: ₱600.00 → ₱0.00" in log
+    # not free any more: at the product's own price of now, and no other
+    admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "400"})
+    assert 'value="1" data-price="400.00"' in admin.get("/orders/1/edit").text
+    for price in ("300", "0.01", "399.99", "-1", "x"):
+        r = admin.post("/orders/1/edit", data={**paid, "price": price})
+        assert r.status_code == 400 and "The price of Gulaman is ₱400.00 and can&#39;t be changed here" in r.text, price
+        assert 'name="price" value="400.00"' in r.text and rows(app)[0]["total"] == 0
+    assert admin.post("/orders/1/edit", data={**paid, "price": ""}).status_code == 302       # not sent: stays free
+    assert rows(app)[0]["total"] == 0
+    assert admin.post("/orders/1/edit", data={**paid, "price": "400"}).status_code == 302
+    assert rows(app)[0]["total"] == 800 and rows(app)[0]["items"] == "2 × Gulaman"
+    r = admin.post("/orders/1/edit", data={**paid, "price": "300"})                         # now it was sold at 400
+    assert r.status_code == 400 and rows(app)[0]["total"] == 800
+
+
+def test_free_products_still_need_a_total_that_makes_sense(app, admin):
+    for extra, says in (({"discount": "1"}, "Special discount is more than the products cost (₱0.00)"),
+                        ({"down_payment": "51"}, "Down payment is more than price + delivery fee")):
+        r = admin.post("/orders/new", data={**ORDER, "price": "0", "down_payment": "0", **extra})
+        assert r.status_code == 400 and says in r.text and rows(app) == []
+    _add(admin)                                                                             # 200 paid already
+    r = admin.post("/orders/1/edit", data={**ORDER, "price": "0", "gift": "1"})
+    assert r.status_code == 400 and "Down payment is more than price" in r.text and rows(app)[0]["total"] == 600
+    _deliver(app)                                                                           # final: not even for free
+    assert admin.post("/orders/1/edit", data={**ORDER, "price": "0", "gift": "1", "down_payment": "0"}).status_code == 302
+    assert rows(app)[0]["total"] == 600
+
+
+def test_without_scripts_another_product_on_a_free_row_is_not_free(app, admin):
+    admin.post("/products", data={"name": "Cups", "free": "1"})
+    _add(admin, product_id="2", price="0", down_payment="0")
+    edit = {**ORDER, "price": "0.00", "gift": "", "down_payment": "0"}                       # what the form sends then
+    r = admin.post("/orders/1/edit", data={**edit, "product_id": "1"})
+    assert r.status_code == 400 and "The price of Gulaman is ₱300.00" in r.text and rows(app)[0]["total"] == 0
+    assert admin.post("/orders/1/edit", data={**edit, "product_id": "2", "qty": "3"}).status_code == 302
+
+
+@pytest.mark.parametrize("name, says", [("Sugar-free Gulaman", "1 × Sugar-free Gulaman (free)"), ("Freeze pop", "1 × Freeze pop (free)"),
+                                        ("Plastic Cups FREE", "1 × Plastic Cups FREE")])
+def test_a_free_product_is_always_marked_in_the_lists(app, admin, name, says):
+    add_product(admin, name, "50")
+    _add(admin, product_id="2", qty="1", price="0", down_payment="0")
+    assert rows(app)[0]["items"] == says
+
+
+def test_a_deleted_product_stays_on_an_order_that_has_it_for_free(app, admin):
+    _add(admin, price="0", down_payment="0")
+    admin.post("/products/1/delete")
+    assert "Gulaman (deleted)" in admin.get("/orders/1/edit").text
+    assert admin.post("/orders/1/edit", data={**ORDER, "price": "0", "down_payment": "0", "note": "x"}).status_code == 302
+    assert rows(app)[0]["note"] == "x"
+
+
 @pytest.mark.parametrize("name", ["123", "...", "0917 123 4567", "-", "٣٤"])
 def test_names_need_a_letter(app, admin, name):
     assert admin.post("/orders/new", data={**ORDER, "customer_name": name}).status_code == 400
@@ -1045,8 +1128,11 @@ def test_dates_and_times_are_shown_the_local_way(app, admin, viewer):
     day = admin.get("/orders?from=2026-12-05&to=2026-12-05").get_data(as_text=True)
     assert "Orders &mdash; 12/05/2026" in day and "5:00 PM" in day and "12:30 AM" in day
     page = viewer.get("/orders/1").get_data(as_text=True)
-    assert "12/05/2026 5:00 PM" in page and "12/01/2026 9:05 AM" in page
+    assert "<dt>Delivery date</dt><dd>12/05/2026</dd>" in page and "<dt>Delivery time</dt><dd>5:00 PM</dd>" in page
+    assert "12/01/2026 9:05 AM" in page
     assert "2026-12-05" not in page and "17:00" not in page
+    _add(admin, order_time="")
+    assert "<dt>Delivery time</dt><dd>—</dd>" in viewer.get("/orders/3").text
     assert "No orders on 12/06/2026" in admin.get("/orders?from=2026-12-06&to=2026-12-06").get_data(as_text=True)
     r = admin.post("/orders/new", data={**ORDER, "order_date": "2323-12-31"})
     assert "Date 12/31/2323 looks wrong" in r.get_data(as_text=True)
@@ -1102,6 +1188,40 @@ def test_analytics_adds_up(app, admin):
     assert len(months) == 12 and months["December"] == ["3", "₱2,200.21"]
     assert months["November"] == ["1", "₱50.00"] and months["January"] == ["0", "₱0.00"]
     assert "<dd>₱2,250.21</dd>" in html                                    # the year
+
+
+def test_analytics_lists_orders_with_free_products(app, admin):
+    url = "/analytics?year=2026&month=12"
+    assert "No free products delivered in December." in admin.get(url).text
+    admin.post("/products", data={"name": "Cups FREE", "free": "1"})
+    plain = {"down_payment": "0", "delivery_fee": "0"}
+    _add(admin, **plain, customer_name="Zoe", order_date="2026-12-09", product_id=["1", "1", "2"], qty=["10", "1", "1200"], price=["300", "0", "0"])
+    _add(admin, **plain, customer_name="Ana", order_date="2026-12-05", price="0")
+    _add(admin, **plain, customer_name="Paid", order_date="2026-12-05", qty="1")
+    _add(admin, **plain, customer_name="January", order_date="2027-01-05", price="0")
+    _deliver(app)
+    for status in ("pending", "confirmed", "cancelled", "delivered"):      # none of these four: the last one is deleted
+        _add(admin, **plain, customer_name="Not this", order_date="2026-12-05", price="0")
+        with app.connect() as con:
+            con.execute("UPDATE orders SET status=%s WHERE id=(SELECT max(id) FROM orders)", (status,))
+    _hide(app, 8)
+    html = admin.get(url).text
+    t = _stats(html)
+    assert t["Orders with free products, December"] == [["12/05/2026", "Ana", "2 × Gulaman"],
+                                                        ["12/09/2026", "Zoe", "1 × Gulaman, 1,200 × Cups FREE"]]
+    assert '<a href="/orders/1">Zoe</a>' in html
+    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱300.00"], ["12/09/2026", "1", "₱3,000.00"]]
+    # its own pages, and the other lists keep theirs
+    for n in range(11):
+        _add(admin, **plain, customer_name=f"C{n:02}", order_date="2026-12-20", price="0")
+    _deliver(app)
+    html = admin.get(url + "&top=1&days=1").text
+    assert len(_stats(html)["Orders with free products, December"]) == 10
+    (link,) = [h.replace("&amp;", "&") for h in re.findall(r'href="(/analytics\?[^"]*#free)"', html)]
+    assert "free=2" in link and "top=1" in link and "days=1" in link
+    assert [r[1] for r in _stats(admin.get(link).text)["Orders with free products, December"]][-1] == "C10"
+    for junk in ("&free=99", "&free=0", "&free=x"):
+        assert _stats(admin.get(url + junk).text)["Orders with free products, December"]
 
 
 def test_sales_are_after_the_special_discount(app, admin):

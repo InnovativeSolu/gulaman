@@ -28,8 +28,22 @@
       <tr><th scope="row">{{ p['name'] }}</th>{{ bar(p['qty'], most) }}<td class="num">{{ '{:,}'.format(p['qty']) }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  {{ pager('analytics', top, top_last, {'year': year, 'month': month, 'days': days}, 'top', 'top', 'Pages of products') }}
+  {{ pager('analytics', top, top_last, pages, 'top', 'top', 'Pages of products') }}
   {% else %}<p class="muted">No products delivered in {{ month_name }}.</p>{% endif %}
+</section>
+
+<section class="card stats" id="free">
+  <h2>Orders with free products, {{ month_name }}</h2>
+  {% if free %}
+  <table>
+    <thead><tr><th>Date</th><th>Customer</th><th>Free products</th></tr></thead>
+    <tbody>{% for f in free %}
+      <tr><td>{{ f['order_date']|mdy }}</td><th scope="row"><a href="{{ url_for('order_detail', oid=f['id']) }}">{{ f['customer_name'] }}</a></th><td>{{ f['products'] }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {{ pager('analytics', given, given_last, pages, 'free', 'free', 'Pages of orders with free products') }}
+  <p class="hint">Free products add nothing to the sales.</p>
+  {% else %}<p class="muted">No free products delivered in {{ month_name }}.</p>{% endif %}
 </section>
 
 <section class="card stats" id="days">
@@ -41,7 +55,7 @@
       <tr><th scope="row"><a href="{{ url_for('orders', **{'from': d['period'], 'to': d['period'], 'status': 'delivered'}) }}">{{ d['period']|mdy }}</a></th><td class="num">{{ '{:,}'.format(d['orders']) }}</td><td class="num">{{ d['sales']|peso }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  {{ pager('analytics', days, days_last, {'year': year, 'month': month, 'top': top}, 'days', 'days', 'Pages of days') }}
+  {{ pager('analytics', days, days_last, pages, 'days', 'days', 'Pages of days') }}
   <p class="hint">Days without delivered orders are left out.</p>
   {% else %}<p class="muted">No sales in {{ month_name }}.</p>{% endif %}
 </section>

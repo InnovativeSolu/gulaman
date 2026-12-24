@@ -33,7 +33,7 @@ export async function answer(page: Page, yes: boolean) {
 }
 
 /** Runs SQL in the throwaway database of this test server (a local socket in a temp folder; it can't reach any other). */
-function sql(query: string) {
+export function sql(query: string) {
   const dir = fs.readFileSync(path.join(__dirname, `.db-${process.env.E2E_PORT ?? 5055}`), "utf8").trim();
   execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", dir, "-p", "54331", "-U", "test", "-d", "postgres", "-c", query]);
 }

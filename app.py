@@ -556,8 +556,8 @@ def parse_mobile(raw):
 def form_lines(editing, old_lines, errors):
     """Product rows of the order form. Returns (rows as typed, valid rows ready to save, one per product)."""
     f = request.form
-    typed = [{"product_id": p.strip(), "qty": q.strip(), "unit_price": u.strip()} for p, q, u in
-             zip_longest(f.getlist("product_id"), f.getlist("qty"), f.getlist("price"), fillvalue="")]
+    typed = [{"product_id": p.strip(), "qty": q.strip(), "unit_price": u.strip(), "gift": g} for p, q, u, g in
+             zip_longest(f.getlist("product_id"), f.getlist("qty"), f.getlist("price"), f.getlist("gift"), fillvalue="")]
     typed = [t for t in typed if t["product_id"] or t["unit_price"]]      # skip rows left empty
     if len(typed) > MAX_LINES:
         errors.append(f"An order can have at most {MAX_LINES} products.")
@@ -575,13 +575,18 @@ def form_lines(editing, old_lines, errors):
         qty = int(t["qty"]) if re.fullmatch(r"[0-9]{1,5}", t["qty"]) else 0
         if not 1 <= qty <= MAX_QTY:
             errors.append(f"Quantity of {p['name']} must be a whole number from 1 to {MAX_QTY:,}.")
-        if editing:     # the price can't be changed any more: as sold, or the product's own for one added now
+        if editing:     # the price can't be changed any more: as sold, or the product's own for one added now ...
             allowed = [ln["unit_price"] for ln in old_lines if ln["product_id"] == p["id"]] or [p["price"]]
+            if not any(allowed):
+                allowed.append(p["price"])      # given away until now, and not any more
+            if t["gift"] == "1":                # ... but it can be given away. Only if Free is ticked: without
+                allowed.append(Decimal(0))      # app.js, a row keeps its old price when another product is chosen
             price = next((a for a in allowed if AMOUNT.fullmatch(t["unit_price"])
                           and Decimal(t["unit_price"]) == a), None)
             if price is None:
                 price = allowed[0]
                 if t["unit_price"]:
+                    price = next((a for a in allowed if a), price)
                     errors.append(f"The price of {p['name']} is {price_word(price)} and can't be changed here. "
                                   "Check the total, then save again.")
             t["unit_price"] = f"{price:.2f}"
@@ -593,9 +598,14 @@ def form_lines(editing, old_lines, errors):
             same["qty"] += qty
             if same["qty"] > MAX_QTY:
                 errors.append(f"Quantity of {p['name']} must be a whole number from 1 to {MAX_QTY:,}.")
-        elif not editing and price is not None and any(i == p["id"] and other not in (None, price) for i, other in lines):
+        elif not editing and price and any(i == p["id"] and other and other != price for i, other in lines):    # paid and free is fine
             errors.append(f"{p['name']} is there twice with different prices. Put it in one row.")
     return typed, list(lines.values())
+
+def said_line(ln):
+    """One product in an order's summary. "(free)" for one given away, unless its name ends in FREE already."""
+    free = not ln["unit_price"] and not ln["product_name"].endswith(" FREE")
+    return f"{ln['qty']} × {ln['product_name']}{' (free)' if free else ''}"
 
 def form_order(old=None, old_lines=()):
     """Read and validate the order form (old = the saved order when editing). Returns (data, errors).
@@ -639,7 +649,7 @@ def form_order(old=None, old_lines=()):
     d["items"], d["total"] = "", Decimal(0)
     if len(errors) == before:
         if d["lines"]:
-            d["items"] = ", ".join(f"{ln['qty']} × {ln['product_name']}" for ln in d["lines"])
+            d["items"] = ", ".join(said_line(ln) for ln in d["lines"])
             d["total"] = sum(ln["qty"] * ln["unit_price"] for ln in d["lines"])
             if d["total"] > MAX_AMOUNT:
                 errors.append(f"The order's price is over {MAX_AMOUNT:,}. Check the quantities.")
@@ -855,11 +865,11 @@ def saved_now(o, d):
 
 def show_form(o, lines, old=None, old_lines=(), **hidden):
     """The order form. old = the saved order when editing. hidden = form_id, seen, status_was."""
-    sold = {ln["product_id"]: ln["unit_price"] for ln in reversed(old_lines)}
+    sold = {ln["product_id"]: ln["unit_price"] for ln in reversed(old_lines) if ln["unit_price"]}
     products = db().execute("SELECT * FROM products WHERE deleted_at IS NULL OR id = ANY(%s) "
-                            "ORDER BY lower(name)", (list(sold),)).fetchall()
+                            "ORDER BY lower(name)", ([ln["product_id"] for ln in old_lines],)).fetchall()
     for p in products:
-        p["price"] = sold.get(p["id"], p["price"])          # already in the order: the price as sold
+        p["price"] = sold.get(p["id"], p["price"])          # already in the order: the price as sold, unless it was free
     before_products = old if old and not old_lines else None
     if not lines:
         # One product: choose it already. Not on an older order, where it would replace the old text.
@@ -1219,12 +1229,21 @@ def analytics():
         "JOIN products p ON p.id = i.product_id "
         "WHERE o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
         "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", (this_month,)).fetchall()
-    size = 10           # two lists on this page, so each has its own page number: ?top= and ?days=
+    free = db().execute(
+        "SELECT o.id, o.order_date, o.customer_name, "
+        "string_agg(to_char(i.qty, 'FM999,999') || ' × ' || i.product_name, ', ' ORDER BY i.id) AS products "
+        "FROM orders o JOIN order_items i ON i.order_id = o.id "
+        "WHERE i.unit_price = 0 AND o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
+        "GROUP BY o.id ORDER BY o.order_date, o.id", (this_month,)).fetchall()
+    size = 10           # three lists on this page, so each has its own page number: ?top=, ?free= and ?days=
     top, top_last = page_of(len(products), "top", size)
+    given, given_last = page_of(len(free), "free", size)
     days, days_last = page_of(len(daily), "days", size)
     return render_template("analytics.html", year=year, month=month, month_name=calendar.month_name[month],
                            prev=prev, nxt=nxt, daily=daily[(days - 1) * size:days * size], monthly=monthly,
                            products=products[(top - 1) * size:top * size], most=products[0]["qty"] if products else 0,
+                           free=free[(given - 1) * size:given * size], given=given, given_last=given_last,
+                           pages={"year": year, "month": month, "top": top, "free": given, "days": days},
                            top=top, top_last=top_last, days=days, days_last=days_last,
                            daily_plot=daily_plot, monthly_plot=monthly_plot,
                            month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly))

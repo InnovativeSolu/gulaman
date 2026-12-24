@@ -183,7 +183,7 @@ document.addEventListener("change", function (e) {
 // Said when leaving the box, or on saving. Convenience only; the server checks everything again.
 var EMPTY = {
   customer_name: "Type the customer's name.", contact: "Type the contact number.", order_date: "Choose a date.",
-  product_id: "Choose a product.", qty: "Type how many.", price: "Type a price.",
+  product_id: "Choose a product.", qty: "Type how many.", price: "Type a price, or tick Free.",
   delivery_fee: "Type the delivery fee, or 0 if it's free.", down_payment: "Type the down payment, or 0 if there is none yet.",
   name: "Type the product's name.", username: "Type the username.", password: "Type the password.", note: "Write why this order is cancelled."
 };
@@ -191,7 +191,7 @@ function wrong(f) {
   var v = f.validity, date = f.type === "date";
   if (!v || v.valid) return "";
   if (v.badInput) return date ? "This date is not complete or doesn't exist." : f.type === "time" ? "This time is not complete." : "Type a number, like 150 or 99.50.";
-  if (v.valueMissing) return f.name === "price" && f.closest(".product") ? "Type a price, or tick Free." : EMPTY[f.name] || "Fill this in.";
+  if (v.valueMissing) return EMPTY[f.name] || "Fill this in.";
   if (v.tooShort) return "Too short: at least " + f.minLength + " characters.";
   if (v.patternMismatch) return f.type === "tel" ? "Type all 11 digits, like 0917 434 9999." : f.title + ".";
   if (v.rangeUnderflow) return date ? "Too long ago. Check the year." : "At least " + f.min + ".";
@@ -206,7 +206,7 @@ function rules(form) {
     if (f.name === "customer_name" || (f.name === "name" && f.closest(".product")))
       says = t && !t.trim() ? EMPTY[f.name] : t && !/\p{L}/u.test(t) ? "Use at least one letter." : "";
     else if (f.name === "note") says = f.required && t && !t.trim() ? EMPTY.note : "";
-    else if (f.name === "price" && f.closest(".product")) says = t && !Number(t) ? "Tick Free if it costs nothing." : "";
+    else if (f.name === "price") says = t && !Number(t) && !f.readOnly ? "Tick Free if it costs nothing." : "";
     else if (f.name === "password" && f.minLength > 0)          // a new password, not the login
       says = t !== t.trim() ? "It can't start or end with a space." :
         t && (/^[0-9]+$/.test(t) || new Set(t).size < 4) ? "Too easy to guess. Mix letters and numbers." : "";
@@ -288,10 +288,34 @@ function setUpOrderForm(form) {
   if (!form) return;
   var rows = form.querySelector("#lines"), sums = form.querySelector(".sums"), said = form.querySelector("#merged");
   var keyed = null;                            // the product box being used with the keyboard
+  var editing = !!form.elements.status;        // then the prices are fixed
   var cents = function (v) { return Math.round((parseFloat(v) || 0) * 100); };
   var peso = function (c) {
     return (c < 0 ? "-" : "") + "₱" + (Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
   };
+  // Free = price 0. The price box is locked while it is ticked.
+  function priceOf(row) { return row.querySelector('[name="price"]'); }
+  function freeOf(row) { return row.querySelector("[data-free]"); }
+  function listPrice(row) { return row.querySelector("select").selectedOptions[0].dataset.price || ""; }
+  function lock(row) {
+    var free = freeOf(row);
+    free.disabled = editing && !!listPrice(row) && !Number(listPrice(row));     // it has no other price to go back to
+    priceOf(row).readOnly = editing || free.checked;
+    row.querySelector('[name="gift"]').value = free.checked ? "1" : "";
+  }
+  function readFree() {                        // from the prices the page came with
+    rows.querySelectorAll(".line").forEach(function (row) {
+      freeOf(row).checked = !!priceOf(row).value && !Number(priceOf(row).value);
+      lock(row);
+    });
+  }
+  function tickFree(row) {
+    var box = priceOf(row);
+    if (freeOf(row).checked) { row.before = box.value; box.value = "0.00"; }
+    else box.value = [row.before, listPrice(row)].find(Number) || "";
+    lock(row);
+    if (!freeOf(row).checked && !box.value && !box.readOnly) box.focus();
+  }
   function quantity(row) { return parseInt(row.querySelector('[name="qty"]').value, 10) || 0; }
   function update() {
     var price = 0, off = cents(form.elements.discount.value), fee = cents(form.elements.delivery_fee.value), down = cents(form.elements.down_payment.value);
@@ -325,16 +349,20 @@ function setUpOrderForm(form) {
     recheck(form);
   }
   // A product that is already in the order: add to the quantity there instead of keeping two rows.
+  // Paid and free are kept apart. Only for a product just chosen: ticking Free must never take a row away.
   function merge(row) {
     var product = row.querySelector("select");
     var same = Array.prototype.find.call(rows.querySelectorAll(".line"), function (r) {
-      return r !== row && r.querySelector("select").value === product.value;
+      return r !== row && r.querySelector("select").value === product.value && freeOf(r).checked === freeOf(row).checked;
     });
-    if (!product.value || !same || !row.isConnected || row.merged) return;
+    var chosen = row.chosen;
+    row.chosen = false;
+    if (!chosen || !product.value || !same || !row.isConnected || row.merged) return;
     row.merged = true;                         // moving the focus below comes back here
     var box = same.querySelector('[name="qty"]');
     box.value = quantity(same) + quantity(row);
-    said.textContent = product.selectedOptions[0].text + " was already in the order. Its quantity is now " + box.value + ".";
+    said.textContent = product.selectedOptions[0].text + " was already in the order. Its quantity is now " + box.value + "." +
+      (freeOf(row).checked ? "" : " To give one away as well, tick Free on a new row before choosing the product.");
     if (keyed && row.contains(document.activeElement)) box.focus();
     row.remove();
     update();
@@ -347,11 +375,23 @@ function setUpOrderForm(form) {
     if (row) setTimeout(function () { merge(row); });
   });
   form.addEventListener("change", function (e) {
-    if (e.target.name !== "product_id") return;
-    e.target.closest(".line").querySelector('[name="price"]').value = e.target.selectedOptions[0].dataset.price || "";
+    var row = e.target.closest(".line");
+    if (!row) return;
+    if (e.target.matches("[data-free]")) {
+      row.gift = e.target.checked;             // ticked by hand: stays so when another product is chosen
+      row.chosen = false;
+      tickFree(row);
+    } else if (e.target.name === "product_id") {
+      var price = listPrice(row);
+      row.chosen = true;
+      row.before = "";
+      freeOf(row).checked = !!row.gift || (!!price && !Number(price));
+      priceOf(row).value = freeOf(row).checked ? "0.00" : price;
+      lock(row);
+    } else return;
     said.textContent = "";
     update();
-    if (keyed !== e.target) merge(e.target.closest(".line"));
+    if (keyed !== e.target) merge(row);
   });
   // Delivered is final, so ask before saving it. Cancelled needs a note that says why.
   function askIfFinal() {
@@ -375,9 +415,14 @@ function setUpOrderForm(form) {
     } else return;
     update();
   });
-  update();
+  form.readAgain = function () { readFree(); update(); };
+  form.readAgain();
 }
 setUpOrderForm(document.querySelector("form.order"));
+window.addEventListener("pageshow", function () {        // Back: the browser puts back what was typed
+  var form = document.querySelector("form.order");
+  if (form && form.readAgain) form.readAgain();
+});
 
 // The order form on its own page (new order, or a browser without modals).
 document.addEventListener("submit", function (e) {

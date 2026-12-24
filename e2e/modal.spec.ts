@@ -1,7 +1,7 @@
 // The order modal on the orders list, and the list itself. Orders made here are tidied up again
 // (other specs compare screenshots).
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { answer, AUTH, checkPage, fillOrder, skipChecks, tidyUp } from "./helpers";
+import { answer, AUTH, checkPage, deliver, fillOrder, orderPage, skipChecks, sql, tidyUp } from "./helpers";
 
 const NAME = "Modal check";
 const MASK = [".modal-body dd.muted"];              // when it was made
@@ -339,6 +339,104 @@ test.describe("admin", () => {
     await expect(row(page)).toHaveCount(1);
   });
 
+  test("Free in an order: price 0, the old price comes back, and paid and free stay apart", async ({ page }, info) => {
+    const name = `Free ${info.project.name}`;
+    const lines = page.locator(".line"), product = (i: number) => lines.nth(i).locator("select"), price = (i: number) => lines.nth(i).locator('[name="price"]');
+    const free = (i: number) => lines.nth(i).getByRole("checkbox", { name: "Free" }), total = page.locator("#sum-total");
+    const more = page.getByRole("button", { name: /add another product/i });
+    try {
+      await page.goto("/orders/new?date=2027-05-10");
+      await fillOrder(page, name, "250");
+      await free(0).check();
+      await expect(price(0)).toHaveValue("0.00");
+      await expect(price(0)).toHaveJSProperty("readOnly", true);
+      await expect(total).toHaveText("₱0.00");
+      await price(0).focus();
+      await price(0).blur();
+      await expect(page.locator(".error")).toHaveCount(0);                    // 0 is right while Free is ticked
+      await free(0).uncheck();
+      await expect(price(0)).toHaveValue("250");                              // what was typed, not the list price
+      await price(0).fill("0");
+      await price(0).blur();
+      await expect(page.locator(".error")).toHaveText("Tick Free if it costs nothing.");
+      await price(0).fill("300");
+      await lines.nth(0).locator('[name="qty"]').fill("10");
+      await more.click();                                                     // 10 paid, 1 free
+      await free(1).check();
+      await product(1).selectOption({ label: "Gulaman" });
+      await expect(lines).toHaveCount(2);
+      await expect(free(1)).toBeChecked();
+      await expect(price(1)).toHaveValue("0.00");
+      await expect(page.locator(".sums")).toHaveText(/10 × Gulaman at ₱300.00\s*₱3,000.00\s*1 × Gulaman\s*FREE/);
+      await expect(total).toHaveText("₱3,000.00");
+      await checkPage(page, info, "admin-new-form-free");
+      await price(0).fill("250");                                             // Free on the wrong row, and off again: nothing lost
+      await free(0).check();
+      await free(0).uncheck();
+      await expect(lines).toHaveCount(2);
+      await expect(price(0)).toHaveValue("250");
+      await expect(total).toHaveText("₱2,500.00");
+      await price(0).fill("300");
+      await page.getByRole("button", { name: "Add order" }).click();
+      await expect(page.locator("main > .flash")).toContainText("Order added.");
+      // editing: prices are locked, but Free can be ticked and unticked
+      await page.goto(await orderPage(page, name));
+      await expect(page.locator(".sums")).toHaveText(/1 × Gulaman\s*FREE/);
+      await page.getByRole("link", { name: "Edit" }).click();
+      await expect(free(0)).not.toBeChecked();
+      await expect(free(1)).toBeChecked();
+      await free(1).uncheck();                                                // both paid: the rows stay, so a slip can be undone
+      await expect(total).toHaveText("₱3,300.00");
+      await product(1).focus();
+      await product(1).blur();
+      await page.waitForTimeout(100);
+      await expect(lines).toHaveCount(2);
+      await free(0).check();
+      await expect(total).toHaveText("₱300.00");
+      await free(1).check();
+      await expect(lines).toHaveCount(2);                                     // saved as one row
+      await expect(total).toHaveText("₱0.00");
+      await expect(price(0)).toHaveJSProperty("readOnly", true);
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.locator("main > .flash")).toContainText("Order updated.");
+      await expect(page.locator(".sums")).toHaveText(/11 × Gulaman\s*FREE/);
+      deliver(name);                                                          // and then it is in the analytics
+      await page.goto("/analytics?year=2027&month=5");
+      const given = page.locator("#free");
+      await expect(given.locator("tbody tr")).toHaveText([new RegExp(`05/10/2027\\s*${name}\\s*11 × Gulaman`)]);
+      await checkPage(page, info, "admin-analytics-free");
+      await given.getByRole("link", { name }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+    } finally {
+      tidyUp(name);
+    }
+  });
+
+  test("a product that is always free comes ticked, and choosing another one unticks it", async ({ page }, info) => {
+    const cups = `Cups ${info.project.name}`;
+    await page.request.post("/products", { form: { name: cups, free: "1" } });
+    try {
+      await page.goto("/orders/new");
+      const row = page.locator(".line"), free = row.getByRole("checkbox", { name: "Free" }), price = row.locator('[name="price"]');
+      await row.locator("select").selectOption({ label: cups });
+      await expect(free).toBeChecked();
+      await expect(price).toHaveValue("0.00");
+      await row.locator("select").selectOption({ label: "Gulaman" });
+      await expect(free).not.toBeChecked();
+      await expect(price).toHaveValue("300.00");
+      await page.goto("/orders/1/edit");                                      // when editing it can't get a price
+      await page.getByRole("button", { name: /add another product/i }).click();
+      await row.last().locator("select").selectOption({ label: cups });
+      await expect(row.last().getByRole("checkbox")).toBeChecked();
+      await expect(row.last().getByRole("checkbox")).toBeDisabled();
+      await row.last().locator("select").selectOption({ label: "Sago (summer only)" });
+      await expect(row.last().getByRole("checkbox")).toBeEnabled();
+      await expect(row.last().locator('[name="price"]')).toHaveValue("80.00");
+    } finally {
+      sql(`DELETE FROM products WHERE name = '${cups}'`);
+    }
+  });
+
   test("the same product again adds to its quantity", async ({ page }) => {
     await page.goto("/orders/new");
     const lines = page.locator(".line"), product = (i: number) => lines.nth(i).locator("select"), qty = (i: number) => lines.nth(i).locator('[name="qty"]');
@@ -349,7 +447,7 @@ test.describe("admin", () => {
     await product(1).selectOption({ label: "Gulaman" });
     await expect(lines).toHaveCount(1);
     await expect(qty(0)).toHaveValue("3");
-    await expect(page.locator("#merged")).toHaveText("Gulaman was already in the order. Its quantity is now 3.");
+    await expect(page.locator("#merged")).toHaveText("Gulaman was already in the order. Its quantity is now 3. To give one away as well, tick Free on a new row before choosing the product.");
     await expect(page.locator("#sum-total")).toHaveText("₱900.00");
     await more.click();                                                          // keyboard: passing Gulaman is not choosing it
     await product(1).focus();
