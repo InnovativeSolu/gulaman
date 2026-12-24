@@ -269,7 +269,7 @@ def test_old_products_page_does_not_undo_another_admins_change(app, admin):
     again = {**old, "name": ["Gulaman", "Sago XL"], "price": ["80", "50.00"], "was": _was(html)}
     assert admin.post("/products/save", data=again).status_code == 302 and rows(app, "products")[0]["price"] == 80
     # a mistake does not make the page forget what it had seen
-    r = admin.post("/products/save", data={**old, "price": ["0", "50.00"]})
+    r = admin.post("/products/save", data={**old, "price": ["x", "50.00"]})
     assert r.status_code == 400 and _was(r.get_data(as_text=True)) == old["was"]
 
 

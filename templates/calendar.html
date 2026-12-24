@@ -19,9 +19,9 @@
       {% else %}
         {% set ds = "%s%02d"|format(prefix, d) %}
         <td class="{{ 'today' if ds == today else '' }}">
-          <a class="daycell {{ 'has' if counts.get(d) }}" href="{{ url_for('calendar_view', day=ds) }}" {% if ds == day %}aria-current="date"{% endif %}>
+          <a class="daycell {{ 'has' if counts.get(d) }} {{ 'done' if d in done }}" href="{{ url_for('calendar_view', day=ds) }}" {% if ds == day %}aria-current="date"{% endif %}>
             <span class="dnum">{{ d }}</span>
-            {% if counts.get(d) %}<span class="badge" aria-label="{{ counts.get(d) }} orders">{{ counts.get(d) }}</span>{% endif %}
+            {% if counts.get(d) %}<span class="badge" aria-label="{{ counts.get(d) }} orders{{ ', all delivered' if d in done }}">{{ '✓ ' if d in done }}{{ counts.get(d) }}</span>{% endif %}
           </a>
         </td>
       {% endif %}

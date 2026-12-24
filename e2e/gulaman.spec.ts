@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
-import { test, expect } from "@playwright/test";
-import { expectLocked, answer, AUTH, login, checkPage, fillOrder, orderPage, deliver, tidyUp } from "./helpers";
+import { test, expect, type Locator } from "@playwright/test";
+import { answer, AUTH, login, checkPage, fillOrder, orderPage, deliver, sql, tidyUp } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -126,31 +126,82 @@ test.describe("admin", () => {
     await expect(page).not.toHaveURL(/new/);
   });
 
-  test("products: Free locks the price at 0, unticked the old price comes back", async ({ page }, info) => {
+  test("products: a price is needed, and one that was free before can stay", async ({ page }, info) => {
+    const cups = `Old cups ${info.project.name}`;
+    sql(`INSERT INTO products (name, price) VALUES ('${cups}', 0)`);
+    try {
+      await page.goto("/products");
+      const add = page.locator("form.product"), price = add.locator('[name="price"]');
+      await expect(page.getByRole("checkbox")).toHaveCount(0);
+      await add.locator('[name="name"]').fill("123");
+      await price.fill("0");
+      await add.getByRole("button").click();
+      await expect(add.locator(".error")).toHaveText(["Use at least one letter.", "More than 0. To give it away, tick Free in the order."]);
+      await price.fill("");
+      await add.getByRole("button").click();
+      await expect(add.locator(".error").last()).toHaveText("Type the price.");
+      await page.reload();                                                    // else it asks about the new one first
+      const old = page.locator(".item", { has: page.locator(`[value="${cups}"]`) });
+      await old.locator('[name="name"]').fill(`${cups} big`);                // saved without a word about its 0
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.locator("main > .flash.good")).toHaveText("Products saved.");
+    } finally {
+      sql(`DELETE FROM products WHERE name LIKE '${cups}%'`);
+    }
     await page.goto("/products");
-    const add = page.locator("form.product"), price = add.locator('[name="price"]'), free = add.getByRole("checkbox", { name: "Free" });
+    const add = page.locator("form.product");
     await add.locator('[name="name"]').fill("123");
-    await price.fill("0");
+    await add.locator('[name="price"]').fill("0");
     await add.getByRole("button").click();
-    await expect(add.locator(".error")).toHaveText(["Use at least one letter.", "Tick Free if it costs nothing."]);
     await checkPage(page, info, "admin-products-messages");
-    await price.fill("");
-    await add.getByRole("button").click();
-    await expect(add.locator(".error").last()).toHaveText("Type a price, or tick Free.");
-    await price.fill("75");
-    await free.check();
-    await expect(price).toHaveValue("0.00");
-    await expect(price).toHaveJSProperty("readOnly", true);
-    await expectLocked(page, price);
-    await free.uncheck();
-    await expect(price).toHaveValue("75");
-    await expect(price).toHaveJSProperty("readOnly", false);
-    const row = page.locator(".item").first();                        // the same in the list below
-    const before = await row.locator('[name="price"]').inputValue();
-    await row.getByRole("checkbox", { name: "Free" }).check();
-    await expect(row.locator('[name="price"]')).toHaveValue("0.00");
-    await row.getByRole("checkbox", { name: "Free" }).uncheck();
-    await expect(row.locator('[name="price"]')).toHaveValue(before);
+  });
+
+  test("calendar: a day turns green when every order is delivered, and the message has the colour of the status", async ({ page: admin, browser }, info) => {
+    const name = `Done ${info.project.name}`, colour = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+    for (const time of ["09:00", "10:00"]) {
+      await admin.goto("/orders/new?date=2027-07-14");
+      await fillOrder(admin, name, "300");
+      await admin.locator('[name="order_time"]').fill(time);
+      await admin.getByRole("button", { name: "Add order" }).click();
+      await expect(admin.locator("main > .flash")).toContainText("Order added.");
+    }
+    const viewer = await browser.newContext({ storageState: AUTH.viewer }), page = await viewer.newPage();     // only viewers have "Mark as"
+    try {
+      const day = page.locator(".daycell", { has: page.locator(".badge") }), flash = page.locator("main > .flash");
+      await page.goto("/calendar?day=2027-07-14");
+      await expect(day).toHaveText(/14\s*2\s*$/);
+      const open = await colour(day);
+      const step = async (to: string) => {
+        await page.locator(".dayorders [data-order]").first().click();
+        await page.locator("#order-modal").getByRole("button", { name: `Mark as ${to}` }).click();
+        await answer(page, true);
+        await expect(flash).toHaveText(`${name}'s order marked as ${to}.`);
+        expect(await colour(flash)).toBe(await colour(page.locator(`.dayorders .pill.${to}`).first()));
+      };
+      await step("processing");
+      await checkPage(page, info, "viewer-calendar-processing");
+      await step("delivered");
+      expect(await colour(day)).toBe(open);                                  // one of two
+      sql(`UPDATE orders SET status = 'delivered' WHERE customer_name = '${name}' AND order_time = '10:00'`);
+      await page.reload();
+      await expect(day).toHaveText(/14\s*✓ 2\s*$/);
+      expect(await colour(day)).not.toBe(open);
+      sql(`UPDATE orders SET status = 'confirmed' WHERE customer_name = '${name}' AND order_time = '09:00'`);
+      await page.reload();
+      await step("delivered");
+      await checkPage(page, info, "viewer-calendar-done");
+      for (const width of [320, 360]) {                                      // ten or more on a small phone: not cut off
+        await page.setViewportSize({ width, height: 740 });
+        const spare = await day.locator(".badge").evaluate((b) => {
+          b.textContent = "✓ 12";
+          return b.closest("td")!.getBoundingClientRect().right - b.getBoundingClientRect().right;
+        });
+        expect(spare).toBeGreaterThanOrEqual(0);
+      }
+    } finally {
+      await viewer.close();
+      tidyUp(name);
+    }
   });
 
   test("accounts: a weak password or a name with a space is said before sending", async ({ page }) => {
@@ -477,7 +528,7 @@ test.describe("admin", () => {
     await expect(page.locator(".cancel .error")).toHaveText("Write why this order is cancelled.");
     await note.fill("They backed out");
     await yes.click();
-    await expect(page.locator("main > .flash.good")).toHaveText("Order cancelled.");
+    await expect(page.locator("main > .flash.cancelled")).toHaveText(/'s order marked as cancelled\.$/);
     await expect(page.locator("main")).toContainText("They backed out");
     await page.goto("/calendar?day=2027-01-15");
     await expect(page.locator(".dayorders")).not.toContainText(name);

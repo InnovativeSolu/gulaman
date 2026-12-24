@@ -32,7 +32,7 @@ header nav a[aria-current]{background:var(--ink);color:var(--card)}
 @media (max-width:900px){header{gap:8px} header nav{gap:0;font-size:.875rem} header nav a{padding:12px 8px} .who span{display:none}}
 main{max-width:900px;margin:16px auto;padding:0 16px}
 h1{margin:0 0 16px;font-size:1.5rem;font-weight:800;line-height:1.25;letter-spacing:-.02em}
-.flash{background:var(--card);border:2px solid var(--edge);padding:8px 16px;border-radius:12px;margin-bottom:16px}
+.flash{overflow-wrap:anywhere;background:var(--card);border:2px solid var(--edge);padding:8px 16px;border-radius:12px;margin-bottom:16px}
 .flash p{margin:4px 0}
 .flash.good{border-color:var(--good);background:var(--good-bg);color:var(--good-ink)}
 .flash.bad{border-color:var(--danger);background:var(--bad-bg);color:var(--bad-ink)}
@@ -131,9 +131,11 @@ table{width:100%;border-collapse:collapse}
 .daycell{display:block;height:100%;padding:4px 8px;text-decoration:none;color:var(--ink)}
 .daycell:hover{background:var(--hover)}
 .daycell.has{background:var(--hi)}
+.daycell.done{background:var(--good-bg)}          /* every order delivered */
 .daycell:focus-visible{outline-offset:-3px}
 .dnum{font-size:.875rem;font-weight:600}
-.badge{display:inline-block;float:right;background:var(--accent);color:var(--accent-ink);border-radius:999px;font-size:.75rem;font-weight:700;padding:0 6px;min-width:20px;text-align:center}
+.badge{display:inline-block;float:right;background:var(--accent);color:var(--accent-ink);border-radius:999px;font-size:.75rem;font-weight:700;padding:0 6px;min-width:20px;text-align:center;white-space:nowrap}
+.done .badge{background:var(--good)}
 .cal .today .dnum{display:inline-block;min-width:26px;margin:-2px 0 0 -5px;border-radius:999px;background:var(--ink);color:var(--card);line-height:26px;text-align:center}
 dl{display:grid;grid-template-columns:140px 1fr;gap:4px 12px;margin:16px 0}
 dt{color:var(--muted);font-size:.9375rem}
@@ -152,10 +154,12 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .dayorders .more{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;padding-top:12px;border-top:1px solid var(--line)}
 .dayorders .more a{display:inline-flex;align-items:center;min-height:44px}
 .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.8125rem;font-weight:600;text-transform:capitalize}
-.pill.pending{background:#fef9c3;color:#713f12}
-.pill.processing{background:#dbeafe;color:#1e3a8a}
-.pill.delivered{background:#dcfce7;color:#14532d}
-.pill.cancelled{background:#fee2e2;color:#7f1d1d}
+/* a message about a new status looks like that status */
+.pill.pending,.flash.pending{background:#fef9c3;color:#713f12}
+.pill.processing,.flash.processing{background:#dbeafe;color:#1e3a8a}
+.pill.delivered,.flash.delivered{background:#dcfce7;color:#14532d}
+.pill.cancelled,.flash.cancelled{background:#fee2e2;color:#7f1d1d}
+.flash:is(.pending,.processing,.delivered,.cancelled){border-color:currentColor}
 @media (max-width:600px){
   .cal td{height:53px}
   .filterbox>summary,.calhead .btn,.account .actions .btn{padding:8px 12px}
@@ -163,6 +167,7 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
   .calhead .btn{min-width:44px}
   .daycell{padding:4px}
   .badge{float:none;display:block;width:fit-content;margin-top:2px}
+  .done .badge{padding:0 3px;word-spacing:-2px}          /* room for "✓ 12" */
   dl{grid-template-columns:110px 1fr}
   /* order list becomes stacked cards */
   .list thead{display:none}
@@ -188,7 +193,7 @@ html:not(.js) .js-only{display:none}
 [aria-invalid]{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
 /* the other boxes in the row stay level: 33px = the line of text above a box */
 .line:has(.error),.product:has(.error){align-items:start}
-.line:has(.error) .line-remove,.line:has(.error) .check,.product:has(.error) .check,.product:has(.error) button{margin-top:33px}
+.line:has(.error) .line-remove,.line:has(.error) .check,.product:has(.error) button{margin-top:33px}
 /* login: the eye in the password box */
 label[for]{margin-bottom:0}
 .secret{position:relative;margin-bottom:12px}
@@ -220,7 +225,7 @@ input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
 .sums .bal{padding-top:8px;border-top:1px solid var(--line);margin-top:4px}
 .sums dt.bal{margin-right:-16px}
 /* products page */
-.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
+.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
 .product label{margin:8px 0}
 .product button{margin-bottom:8px}
 .account.off{background:var(--empty);border-style:dashed}
@@ -242,9 +247,9 @@ input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
   .lines>.btn{white-space:normal}
 }
 @media (max-width:760px){
-  /* name and Delete, price and Free */
+  /* name and Delete, then the price */
   .product{grid-template-columns:minmax(0,1fr) auto}
-  .product:not(.item) label:first-of-type,.product:not(.item) button{grid-column:1/-1}
+  .product:not(.item) label,.product:not(.item) button{grid-column:1/-1}
   .product:not(.item):has(.error) button{margin-top:0}
   .product.item button{grid-area:1/2}
 }

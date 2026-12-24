@@ -87,7 +87,7 @@ test.describe("admin", () => {
     await modal(page).locator('[name="qty"]').fill("3");
     await modal(page).locator('[name="status"]').selectOption("confirmed");
     await save(page).click();
-    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await expect(page.locator("main > .flash")).toContainText("order marked as processing.");
     await expect(modal(page)).toBeHidden();
     await expect(page).toHaveURL(new RegExp("/orders\\?q="));
     await expect(row(page)).toContainText("₱300.00");
@@ -264,7 +264,7 @@ test.describe("admin", () => {
     await cancel.click();
     await note.fill("They backed out");
     await yes.click();
-    await expect(page.locator("main > .flash.good")).toContainText("Order cancelled.");
+    await expect(page.locator("main > .flash.cancelled")).toContainText("order marked as cancelled.");
     await expect(modal(page)).toBeHidden();
     await expect(row(page)).toContainText("cancelled");                         // still in the list, with its note
     await page.locator(".filterbox > summary").click();
@@ -292,7 +292,7 @@ test.describe("admin", () => {
     await status.selectOption("cancelled");
     await note.fill("No show");
     await save(page).click();
-    await expect(page.locator("main > .flash.good")).toContainText("Order updated.");
+    await expect(page.locator("main > .flash.cancelled")).toContainText("order marked as cancelled.");
     await expect(row(page)).toContainText("cancelled");
   });
 
@@ -422,7 +422,7 @@ test.describe("admin", () => {
 
   test("a product that is always free comes ticked, and choosing another one unticks it", async ({ page }, info) => {
     const cups = `Cups ${info.project.name}`;
-    await page.request.post("/products", { form: { name: cups, free: "1" } });
+    sql(`INSERT INTO products (name, price) VALUES ('${cups}', 0)`);
     try {
       await page.goto("/orders/new");
       const row = page.locator(".line"), free = row.getByRole("checkbox", { name: "Free" }), price = row.locator('[name="price"]');
@@ -629,13 +629,13 @@ test.describe("admin", () => {
     await expect(status).toHaveValue("delivered");                                  // still open, nothing sent
     await status.selectOption("confirmed");                                         // another status: no question
     await save(page).click();
-    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await expect(page.locator("main > .flash")).toContainText("order marked as processing.");
     await open();
     await modal(page).getByRole("link", { name: "Edit" }).click();
     await status.selectOption("delivered");
     await save(page).click();
     await answer(page, true);
-    await expect(page.locator("main > .flash")).toContainText("Order updated.");
+    await expect(page.locator("main > .flash")).toContainText("order marked as delivered.");
     await open();
     await expect(modal(page)).toContainText("Delivered orders can't be edited or cancelled.");
     await expect(modal(page).getByRole("link", { name: "Edit" })).toHaveCount(0);
@@ -745,12 +745,12 @@ test.describe("viewer", () => {
       await expect(modal(page)).toContainText(/pending/i);
       await modal(page).getByRole("button", { name: "Mark as processing" }).click();
       await answer(page, true);
-      await expect(page.locator("main > .flash")).toContainText("Order marked as processing.");
+      await expect(page.locator("main > .flash")).toContainText("order marked as processing.");
       await expect(row).toContainText(/processing/i);
       await page.goto(`/orders/${id}`);                                            // and on the order's own page
       await page.getByRole("button", { name: "Mark as delivered" }).click();
       await answer(page, true);
-      await expect(page.locator("main > .flash")).toContainText("Order marked as delivered.");
+      await expect(page.locator("main > .flash")).toContainText("order marked as delivered.");
       await expect(page.getByRole("button", { name: /mark as/i })).toHaveCount(0);
     } finally {
       tidyUp(name);

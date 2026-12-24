@@ -56,6 +56,41 @@ def test_calendar_counts(app, admin):
     assert r.status_code == 200 and b'orders">1</span>' in r.data
 
 
+def test_calendar_shows_days_that_are_done(app, admin):
+    """Every order delivered. A cancelled one doesn't count, and a day with only cancelled orders is an empty day."""
+    for day, states in {"05": ["delivered", "delivered"], "06": ["delivered", "pending"], "07": ["delivered", "cancelled"],
+                        "08": ["cancelled"], "09": ["confirmed"]}.items():
+        for state in states:
+            _add(admin, order_date=f"2026-12-{day}")
+            with app.connect() as con:
+                con.execute("UPDATE orders SET status=%s WHERE id=(SELECT max(id) FROM orders)", (state,))
+    html = admin.get("/calendar?year=2026&month=12").text
+    days = {d: (c.split(), said, text) for c, d, said, text in re.findall(
+        r'class="daycell ([^"]*)" href="[^"]*day=2026-12-(\d\d)"[^>]*>\s*<span class="dnum">\d+</span>\s*<span class="badge" aria-label="([^"]*)">([^<]*)<', html)}
+    assert days == {"05": (["has", "done"], "2 orders, all delivered", "✓ 2"), "06": (["has"], "2 orders", "2"),
+                    "07": (["has", "done"], "1 orders, all delivered", "✓ 1"), "09": (["has"], "1 orders", "1")}
+
+
+def test_messages_say_whose_order_and_look_like_the_status(app, admin):
+    """Name and status, in the colours of that status; escaped; also when the status was changed in the edit form."""
+    said = lambda r: re.findall(r'<div class="flash (\w+)" role="status"><p>([^<]*)</p>', r.text)
+    who = {"customer_name": "Ana <b>O'Neil</b>"}
+    name = "Ana &lt;b&gt;O&#39;Neil&lt;/b&gt;&#39;s order marked as "
+    post = lambda url, **data: said(admin.post(url, data=data, follow_redirects=True))
+    for _ in range(3):
+        _add(admin, **who)
+    admin.get("/orders")                                                                   # "Order added." is said
+    assert post("/orders/1/status", to="confirmed") == [("processing", name + "processing.")]
+    assert post("/orders/1/status", to="delivered") == [("delivered", name + "delivered.")]
+    assert post("/orders/1/status", to="delivered") == [("bad", "Not changed: this order is already delivered.")]
+    assert post("/orders/2/cancel", note="x") == [("cancelled", name + "cancelled.")]
+    assert post("/orders/2/restore") == [("good", "Order restored.")]
+    edit = {**ORDER, **who, "status": "confirmed"}
+    assert post("/orders/3/edit", **edit) == [("processing", name + "processing.")]
+    assert post("/orders/3/edit", **{**edit, "address": "Somewhere else"}) == [("good", "Order updated.")]
+    assert post("/orders/3/edit", **{**edit, "status": "pending"}) == [("pending", name + "pending.")]
+
+
 def test_missing_order_404(admin):
     assert admin.get("/orders/999").status_code == 404
 
@@ -316,6 +351,7 @@ def test_cancelled_order_leaves_the_calendar_and_the_sales_but_not_the_list(app,
     assert admin.post("/orders/1/cancel", data=CANCEL).location.endswith("/orders/1")
     o = rows(app)[0]
     assert (o["status"], o["note"], o["deleted_at"], o["total"]) == ("cancelled", "They backed out", None, 600)
+    assert "Zed&#39;s order marked as cancelled." in admin.get("/orders/1").text         # said once, not on the calendar below
     for c in (admin, viewer):
         for url in ("/calendar?day=2026-12-10", "/calendar?year=2026&month=12"):
             assert b"Zed" not in c.get(url).data, url
@@ -408,7 +444,7 @@ def test_the_pages_say_processing_not_confirmed(app, admin, viewer):
     _add(admin, order_date="2026-12-10")
     assert "Mark as processing" in viewer.get("/orders/1").text
     r = viewer.post("/orders/1/status", data={"to": "confirmed"}, follow_redirects=True)
-    assert "Order marked as processing." in r.text and rows(app)[0]["status"] == "confirmed"
+    assert "Ana&#39;s order marked as processing." in r.text and rows(app)[0]["status"] == "confirmed"
     for url in ("/orders", "/orders?status=confirmed", "/orders/1", "/orders/1/edit", "/calendar?day=2026-12-10", "/activity"):
         html = re.sub(r"<[^>]+>", " ", admin.get(url).text)
         assert "rocessing" in html and "onfirmed" not in html, url
@@ -475,7 +511,7 @@ def test_good_news_is_green_and_mistakes_are_red(app, admin):
     assert _box(admin.post("/orders/new", data=ORDER, follow_redirects=True).text) == ["good"]
     assert _box(admin.post("/orders/new", data={**ORDER, "price": "x"}).text) == ["bad"]
     assert _box(admin.post("/orders/1/cancel", data={"note": ""}).text) == ["bad"]
-    assert _box(admin.post("/orders/1/cancel", data=CANCEL, follow_redirects=True).text) == ["good"]
+    assert _box(admin.post("/orders/1/cancel", data=CANCEL, follow_redirects=True).text) == ["cancelled"]
     assert _box(admin.post("/products", data={"name": "", "price": "1"}).text) == ["bad"]
     assert _box(admin.get("/orders?from=2026-02-30").text) == ["bad"]
     assert _box(app.app.test_client().post("/login", data={"username": "admin", "password": "no"}).text) == ["bad"]
@@ -571,10 +607,10 @@ def test_delivered_order_is_final(app, admin, viewer):
 def test_admin_marks_as_delivered_and_a_double_send_is_no_mistake(app, admin):
     _add(admin)
     done = {**ORDER, "status": "delivered", "status_was": "pending"}
-    for _ in range(2):
+    for says in ("order marked as delivered.", "Order updated."):
         assert admin.post("/orders/1/edit", data=done).status_code == 302
         html = admin.get("/orders/1").text
-        assert "Order updated." in html and "Nothing changed" not in html
+        assert says in html and "Nothing changed" not in html
     assert rows(app)[0]["status"] == "delivered"
 
 
@@ -618,36 +654,44 @@ def test_rejects_bad_product(app, admin, change):
     assert rows(app, "products") == before
 
 
-def test_free_product(app, admin):
-    """Free is a choice: ticked, the price is 0 whatever the box says. An empty price or a 0 alone is refused."""
+def always_free(app, name):
+    """A product that costs nothing, as the Products page could make them until 2026-12-24."""
+    with app.connect() as con:
+        con.execute("INSERT INTO products (name, price) VALUES (%s, 0)", (name,))
+
+
+def test_a_product_needs_a_price(app, admin):
+    """Free is ticked in the order now, not here. An old page that still sends its tick gets no free product either."""
+    assert 'type="checkbox"' not in admin.get("/products").text
     for price in ("0", "0.00", ""):
-        r = admin.post("/products", data={"name": "Cups", "price": price})
+        r = admin.post("/products", data={"name": "Cups", "price": price, "free": "1"})
         assert r.status_code == 400 and len(rows(app, "products")) == 1
-    assert b"Tick Free if it costs nothing" in admin.post("/products", data={"name": "Cups", "price": "0"}).data
-    for name, price in (("Cups", ""), ("Straws", "50")):
-        assert admin.post("/products", data={"name": name, "price": price, "free": "1"}).status_code == 302
-    assert [p["price"] for p in rows(app, "products")] == [300, 0, 0]
+    assert "Price of Cups must be more than 0." in admin.post("/products", data={"name": "Cups", "price": "0"}).text
+    r = admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "0", "free": "1"})
+    assert r.status_code == 400 and "Price of Gulaman must be more than 0." in r.text
+    assert rows(app, "products")[0]["price"] == 300
+
+
+def test_a_product_that_was_free_does_not_block_the_page(app, admin):
+    """There is one in the live data. It stays free until it gets a price; then there is no way back."""
+    always_free(app, "Cups")
     html = admin.get("/products").text
-    assert re.findall(r'name="free" value="(\d+)" checked', html) == ["2", "3"]
-    assert "Price: FREE" in admin.get("/activity").text
-
-
-def test_product_becomes_free_and_back(app, admin):
-    _add(admin)
-    page = {"id": "1", "name": "Gulaman"}
-    assert admin.post("/products/save", data={**page, "price": "0"}).status_code == 400
-    assert admin.post("/products/save", data={**page, "price": "300", "free": "1"}).status_code == 302
-    assert rows(app, "products")[0]["price"] == 0
-    assert "Price: ₱300.00 → FREE" in admin.get("/activity").text
-    assert rows(app)[0]["total"] == 600                                   # the order from before keeps its price
-    r = admin.post("/products/save", data={**page, "name": "", "price": "0.00", "free": "1"})
-    assert r.status_code == 400 and 'name="free" value="1" checked' in r.text        # the tick is kept after an error
-    assert admin.post("/products/save", data={**page, "price": "310"}).status_code == 302
-    assert rows(app, "products")[0]["price"] == 310
+    page = {k: re.findall(rf'name="{k}"[^>]* value="([^"]*)" ?(?:data-was-free )?(?:required)?>', html[html.index('class="products"'):]) for k in ("id", "was", "name", "price")}
+    assert page["name"] == ["Cups", "Gulaman"] and page["price"] == ["0.00", "300.00"]
+    save = lambda **kw: admin.post("/products/save", data={**page, **kw})
+    price = lambda: {p["name"]: p["price"] for p in rows(app, "products")}
+    assert save(price=["0.00", "310"]).status_code == 302 and price() == {"Cups": 0, "Gulaman": 310}      # the other one
+    assert save(name=["Big cups", "Gulaman"], price=["0.00", "310"]).status_code == 302                    # its name
+    assert price() == {"Big cups": 0, "Gulaman": 310}
+    r = save(name=["", "Gulaman"], price=["5", "0"])                    # refused: the page still knows which one is free
+    assert r.status_code == 400 and re.findall(r'value="([^"]*)" data-was-free', r.text) == ["5"]
+    page = {"id": "2", "name": "Big cups"}
+    assert save(price="5").status_code == 302 and price()["Big cups"] == 5
+    assert save(price="0").status_code == 400 and price()["Big cups"] == 5
 
 
 def test_order_with_a_free_product(app, admin):
-    assert admin.post("/products", data={"name": "Cups", "free": "1"}).status_code == 302
+    always_free(app, "Cups")
     _add(admin, product_id=["1", "2"], qty=["2", "20"], price=["300", "0"])
     assert rows(app)[0]["total"] == 600
     html = admin.get("/orders/1").text
@@ -718,7 +762,7 @@ def test_free_products_still_need_a_total_that_makes_sense(app, admin):
 
 
 def test_without_scripts_another_product_on_a_free_row_is_not_free(app, admin):
-    admin.post("/products", data={"name": "Cups", "free": "1"})
+    always_free(app, "Cups")
     _add(admin, product_id="2", price="0", down_payment="0")
     edit = {**ORDER, "price": "0.00", "gift": "", "down_payment": "0"}                       # what the form sends then
     r = admin.post("/orders/1/edit", data={**edit, "product_id": "1"})
@@ -1193,7 +1237,7 @@ def test_analytics_adds_up(app, admin):
 def test_analytics_lists_orders_with_free_products(app, admin):
     url = "/analytics?year=2026&month=12"
     assert "No free products delivered in December." in admin.get(url).text
-    admin.post("/products", data={"name": "Cups FREE", "free": "1"})
+    always_free(app, "Cups FREE")
     plain = {"down_payment": "0", "delivery_fee": "0"}
     _add(admin, **plain, customer_name="Zoe", order_date="2026-12-09", product_id=["1", "1", "2"], qty=["10", "1", "1200"], price=["300", "0", "0"])
     _add(admin, **plain, customer_name="Ana", order_date="2026-12-05", price="0")

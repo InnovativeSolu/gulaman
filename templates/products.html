@@ -5,19 +5,17 @@
 <form method="post" action="{{ url_for('products') }}" class="card product"{{ ' data-unsaved' if new }}>
   <label>New product <input name="name" maxlength="60" value="{{ new.get('name', '') }}" required></label>
   <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ new.get('price', '') }}" required></label>
-  <label class="check"><input type="checkbox" name="free" value="1" {{ 'checked' if new.get('free') }}> Free</label>
   <button type="submit">Add product</button>
 </form>
 {% if products %}
-<p class="muted">A new price applies to new orders only. Tick “Free” for something you give away. Delete a product to take it off the order form.{% if last > 1 %} Save before going to another page.{% endif %}</p>
+<p class="muted">A new price applies to new orders only. Delete a product to take it off the order form.{% if last > 1 %} Save before going to another page.{% endif %}</p>
 <form method="post" action="{{ url_for('products_save', page=page if page > 1 else None) }}" class="products"{{ ' data-unsaved' if unsaved }}>
   {% for p in products %}
   <div class="card product item" role="group" aria-label="{{ p['name'] }}">
     <input type="hidden" name="id" value="{{ p['id'] }}">
     <input type="hidden" name="was" value="{{ p['was'] }}">
     <label>Name <input name="name" maxlength="60" value="{{ p['name'] }}" required></label>
-    <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ p['price'] }}" required></label>
-    <label class="check"><input type="checkbox" name="free" value="{{ p['id'] }}" {{ 'checked' if p['free'] }}> Free</label>
+    <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ p['price'] }}"{{ ' data-was-free' if p['id']|string in free }} required></label>
     <button type="submit" class="btn danger" form="delete-{{ p['id'] }}" aria-label="Delete {{ p['name'] }}">Delete</button>
   </div>
   {% endfor %}

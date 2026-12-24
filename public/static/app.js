@@ -175,23 +175,6 @@ function lockPrice(box, on) {
   });
 });
 
-// Products: a free one costs 0, so its price box is locked. Unticked, the price from before comes back.
-function lockPrices() {
-  document.querySelectorAll('[name="free"]').forEach(function (tick) {
-    lockPrice(tick.closest(".product").querySelector('[name="price"]'), tick.checked);
-  });
-}
-window.addEventListener("pageshow", lockPrices);       // also after Back, when the browser puts the ticks back
-document.addEventListener("change", function (e) {
-  var tick = e.target;
-  if (tick.name !== "free") return;
-  var box = tick.closest(".product").querySelector('[name="price"]');
-  if (tick.checked) { tick.before = box.value; box.value = "0.00"; }
-  else box.value = Number(tick.before) ? tick.before : "";
-  lockPrices();
-  if (!tick.checked && !box.value) box.focus();
-});
-
 // What is wrong with a box is said under it, in the app's own look instead of the browser's pop-up.
 // Said when leaving the box, or on saving. Convenience only; the server checks everything again.
 var EMPTY = {
@@ -204,7 +187,7 @@ function wrong(f) {
   var v = f.validity, date = f.type === "date";
   if (!v || v.valid) return "";
   if (v.badInput) return date ? "This date is not complete or doesn't exist." : f.type === "time" ? "This time is not complete." : "Type a number, like 150 or 99.50.";
-  if (v.valueMissing) return EMPTY[f.name] || "Fill this in.";
+  if (v.valueMissing) return f.name === "price" && f.closest(".product") ? "Type the price." : EMPTY[f.name] || "Fill this in.";
   if (v.tooShort) return "Too short: at least " + f.minLength + " characters.";
   if (v.patternMismatch) return f.type === "tel" ? "Type all 11 digits, like 0917 434 9999." : f.title + ".";
   if (v.rangeUnderflow) return date ? "Too long ago. Check the year." : "At least " + f.min + ".";
@@ -219,6 +202,8 @@ function rules(form) {
     if (f.name === "customer_name" || (f.name === "name" && f.closest(".product")))
       says = t && !t.trim() ? EMPTY[f.name] : t && !/\p{L}/u.test(t) ? "Use at least one letter." : "";
     else if (f.name === "note") says = f.required && t && !t.trim() ? EMPTY.note : "";
+    else if (f.name === "price" && f.closest(".product"))       // one that was free already may stay so
+      says = t && !Number(t) && !("wasFree" in f.dataset) ? "More than 0. To give it away, tick Free in the order." : "";
     else if (f.name === "price") says = t && !Number(t) && !f.readOnly ? "Tick Free if it costs nothing." : "";
     else if (f.name === "password" && f.minLength > 0)          // a new password, not the login
       says = t !== t.trim() ? "It can't start or end with a space." :

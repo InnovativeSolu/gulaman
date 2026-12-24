@@ -517,6 +517,9 @@ app.jinja_env.globals["balance"] = order_balance
 def status_name(status):
     return STATUS_NAMES.get(status, status or "")
 app.jinja_env.filters["status"] = status_name
+def say_status(customer, status):
+    """The message after a new status, in the colours of that status (base.html and style.css know its name)."""
+    flash(f"{customer}'s order marked as {status_name(status)}.", status_name(status))
 # An order deleted in an older version counts as cancelled.
 app.jinja_env.filters["state"] = lambda o: CANCELLED if o["deleted_at"] else status_name(o["status"])
 
@@ -713,14 +716,17 @@ def calendar_view():
     weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(year, month)  # Sunday first
     prefix = f"{year:04d}-{month:02d}-"
     rows = db().execute(
-        "SELECT order_date, COUNT(*) c FROM orders WHERE order_date LIKE %s AND deleted_at IS NULL "
+        "SELECT order_date, COUNT(*) c, COUNT(*) FILTER (WHERE status = 'delivered') done "
+        "FROM orders WHERE order_date LIKE %s AND deleted_at IS NULL "
         "AND status IS DISTINCT FROM 'cancelled' GROUP BY order_date",
         (prefix + "%",)).fetchall()
-    counts = {}
+    counts, done = {}, set()            # done = the days with every order delivered
     for r in rows:
         # order_date is validated ISO; skip anything malformed rather than break the calendar
         with contextlib.suppress(ValueError, TypeError):
             counts[int(r["order_date"][8:10])] = r["c"]
+            if r["done"] == r["c"]:
+                done.add(int(r["order_date"][8:10]))
     # Fixed text only; the date goes in as a value.
     where, order = ("deleted_at IS NULL AND status IS DISTINCT FROM 'cancelled' AND order_date = %s", "") if day else (
         "deleted_at IS NULL AND order_date >= %s AND (status IS NULL OR status NOT IN ('delivered', 'cancelled'))", "order_date, ")
@@ -731,7 +737,7 @@ def calendar_view():
                         + "NULLIF(order_time, '') NULLS LAST, id LIMIT 5", (on,)).fetchall()
     return render_template("calendar.html", year=year, month=month,
                            month_name=calendar.month_name[month], weeks=weeks,
-                           counts=counts, prefix=prefix, today=today,
+                           counts=counts, done=done, prefix=prefix, today=today,
                            day=day.isoformat() if day else "", orders=some, count=count,
                            prev=prev, nxt=nxt)
 
@@ -909,7 +915,7 @@ def order_status(oid):
         o = get_order(oid)[0]
         flash(f"Not changed: this order is already {status_name(o['status'])}.", "bad")
         return order_detail(oid), 409
-    flash(f"Order marked as {status_name(to)}.")
+    say_status(row["customer_name"], to)
     return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/new", methods=["GET", "POST"])
@@ -1001,7 +1007,10 @@ def order_edit(oid):
     if changes:
         log("changed", "order", oid, d["customer_name"], changes)
     db().commit()
-    flash("Order updated.")
+    if d["status"] != o["status"]:
+        say_status(d["customer_name"], d["status"])
+    else:
+        flash("Order updated.")
     return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/<int:oid>/cancel", methods=["POST"])
@@ -1027,7 +1036,7 @@ def order_cancel(oid):
     log("cancelled", "order", oid, o["customer_name"],
         before_after(o, {**o, "note": note, "status": CANCELLED}, [*ORDER_FIELDS, STATUS_FIELD]))
     db().commit()
-    flash("Order cancelled.")
+    say_status(o["customer_name"], CANCELLED)
     return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/<int:oid>/restore", methods=["POST"])
@@ -1048,19 +1057,17 @@ def order_restore(oid):
 # ---------- products ----------
 PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", price_word)]
 
-def clean_product(name, raw_price, free, errors):
-    """free = the Free box is ticked: the price is 0, whatever the price box says."""
+def no_zero(name):
+    """Giving something away is said in the order. A product that was free before that stays free until it gets a price."""
+    return f"Price of {name} must be more than 0. To give it away, tick Free in the order."
+
+def clean_product(name, raw_price, errors):
     name = " ".join(name.split())
     if not 1 <= len(name) <= 60:
         errors.append("Product name is required (max 60 characters).")
     elif not has_letter(name):
         errors.append(f"Product name {name} must have at least one letter.")
-    if free:
-        return name, Decimal(0)
-    price = parse_amount(raw_price.strip(), f"Price of {name[:60] or 'the product'}", errors)
-    if price == 0:
-        errors.append(f"Price of {name[:60] or 'the product'} is 0. Tick Free if it costs nothing.")
-    return name, price
+    return name, parse_amount(raw_price.strip(), f"Price of {name[:60] or 'the product'}", errors)
 
 def product_code(p):
     """Short code for what a product says, to notice that someone else changed it (as fingerprint() for orders)."""
@@ -1081,8 +1088,9 @@ def products_page(errors=(), new=None, rows=None, status=400):
         rows = db().execute("SELECT * FROM products WHERE deleted_at IS NULL "
                             "ORDER BY lower(name) LIMIT %s OFFSET %s",
                             (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
-        rows = [{**p, "was": product_code(p), "free": not p["price"]} for p in rows]
-    return (render_template("products.html", products=rows, new=new or {}, unsaved=typed, page=page, last=last,
+        rows = [{**p, "was": product_code(p)} for p in rows]
+    free = {str(p["id"]) for p in db().execute("SELECT id FROM products WHERE price = 0")}     # saved so, whatever was typed
+    return (render_template("products.html", products=rows, free=free, new=new or {}, unsaved=typed, page=page, last=last,
                             gone=gone, gone_page=gone_page, gone_last=gone_last),
             status if errors else 200)
 
@@ -1093,7 +1101,9 @@ def products():
     if request.method == "GET":
         return products_page()
     errors = []
-    name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), "free" in request.form, errors)
+    name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), errors)
+    if price == 0:
+        errors.append(no_zero(name[:60] or "the product"))
     if not errors:
         try:
             row = db().execute("INSERT INTO products (name, price) VALUES (%s, %s) RETURNING id", (name, price)).fetchone()
@@ -1115,13 +1125,12 @@ def products():
 def products_save():
     """Save every product on the page at once: all of them, or none if one is wrong."""
     f = request.form
-    free = f.getlist("free")
-    typed = [{"id": i, "name": n, "price": p, "free": i in free, "was": w} for i, n, p, w in
+    typed = [{"id": i, "name": n, "price": p, "was": w} for i, n, p, w in
              zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), f.getlist("was"), fillvalue="")]
     if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
         abort(400)
     errors, status = [], 400
-    clean = [(*clean_product(t["name"], t["price"], t["free"], errors), int(t["id"])) for t in typed]
+    clean = [(*clean_product(t["name"], t["price"], errors), int(t["id"])) for t in typed]
     if not errors:
         try:
             saved = {p["id"]: p for p in db().execute(
@@ -1131,7 +1140,7 @@ def products_save():
                 now = {"name": name, "price": price}
                 if t["was"] == product_code(now):              # not touched here: keep what others made of it
                     if p := saved.get(pid):
-                        t.update(name=p["name"], price=p["price"], free=not p["price"], was=product_code(p))
+                        t.update(name=p["name"], price=p["price"], was=product_code(p))
                     continue
                 if pid not in saved:
                     abort(404)
@@ -1141,6 +1150,9 @@ def products_save():
                     errors.append(f"Not saved: someone else changed {p['name']} while you had this page open. It is now "
                                   f"{price_word(p['price'])}. What you typed is "
                                   "still here. Saving again replaces their change.")
+                    continue
+                if not price and p["price"]:
+                    errors.append(no_zero(name))
                     continue
                 if changes := before_after(saved[pid], now, PRODUCT_FIELDS):
                     db().execute("UPDATE products SET name=%s, price=%s WHERE id=%s", (name, price, pid))
