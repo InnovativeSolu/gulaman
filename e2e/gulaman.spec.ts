@@ -676,6 +676,21 @@ test.describe("admin", () => {
     await fits(page, "the edit form in the pop-up");
   });
 
+  test("the word on the Restore button is never split", async ({ page }) => {
+    const name = `10oz Plastic Cups ${test.info().project.name}`;
+    sql(`INSERT INTO products (name, price, deleted_at) VALUES ('${name}', 5, '2027-01-01T10:00')`);
+    try {
+      for (const width of [320, 375, 390, 430]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto("/products");
+        const button = page.getByRole("button", { name: `Restore ${name}` });
+        expect((await button.boundingBox())!.height, `at ${width}px`).toBeLessThan(50);      // one line
+      }
+    } finally {
+      sql(`DELETE FROM products WHERE name = '${name}'`);
+    }
+  });
+
   test("the browser offers to install the app", async ({ page }) => {
     await page.goto("/calendar");
     const cdp = await page.context().newCDPSession(page);
