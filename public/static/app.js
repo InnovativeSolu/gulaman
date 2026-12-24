@@ -105,6 +105,28 @@ function problem(status) {
   return status === 404 ? "this order no longer exists." : "something went wrong. Try again.";
 }
 
+// What worked is said on the screen itself, also when the page is scrolled down, and goes away after 3 seconds.
+// It stays while someone points at it, and while the page is in the background. Red ones stay in the page.
+(function () {
+  var top = 16;
+  document.querySelectorAll("main > .flash:not(.bad)").forEach(function (said) {
+    var x = document.createElement("button");
+    x.type = "button"; x.setAttribute("aria-label", "Close message");
+    x.addEventListener("click", function () { said.remove(); });
+    said.append(x);
+    said.classList.add("toast");
+    said.style.top = top + "px";
+    top += said.offsetHeight + 8;
+    (function wait(ms) {
+      setTimeout(function () {
+        if (document.hidden) document.addEventListener("visibilitychange", function () { wait(3000); }, { once: true });
+        else if (said.matches(":hover, :focus-within")) wait(1000);
+        else said.remove();
+      }, ms);
+    })(3000);
+  });
+})();
+
 // A tap on a number box holding just 0 selects the 0, so typing 50 gives 50 and not 050. (Tab selects by itself.)
 document.addEventListener("click", function (e) {
   var box = e.target;

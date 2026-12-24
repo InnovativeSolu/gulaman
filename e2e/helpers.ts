@@ -81,9 +81,15 @@ export async function orderPage(page: Page, name: string) {
   return (await page.getByRole("link", { name }).first().getAttribute("href"))!;
 }
 
+/** Puts a copy in place of each message on the screen: app.js takes away the original after 3 seconds, not the copy. */
+export async function holdMessages(page: Page) {
+  await page.evaluate(() => document.querySelectorAll(".toast").forEach(t => t.replaceWith(t.cloneNode(true))));
+}
+
 /** fullPage: false = only what is on the screen, for the modal. */
 export async function checkPage(page: Page, info: TestInfo, name: string,
                                 { mask: hide = [], fullPage = true }: { mask?: string[]; fullPage?: boolean } = {}) {
+  await holdMessages(page);
   await page.waitForLoadState("networkidle");
   // 1. no sideways scrolling (the classic phone-layout break)
   const overflow = await page.evaluate(() =>

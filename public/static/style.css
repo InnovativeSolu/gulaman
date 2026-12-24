@@ -37,6 +37,10 @@ h1{margin:0 0 16px;font-size:1.5rem;font-weight:800;line-height:1.25;letter-spac
 .flash.good{border-color:var(--good);background:var(--good-bg);color:var(--good-ink)}
 .flash.bad{border-color:var(--danger);background:var(--bad-bg);color:var(--bad-ink)}
 .flash a{color:inherit}
+/* floats on the screen, wherever the page is scrolled to; app.js sets the top and removes it */
+.toast{position:fixed;z-index:5;left:0;right:0;width:fit-content;min-width:min(280px,calc(100vw - 32px));max-width:min(600px,calc(100vw - 32px));margin:0 auto;padding-right:52px;box-shadow:0 8px 24px rgb(0 0 0/.25)}
+.toast button{position:absolute;top:2px;right:2px;width:44px;padding:0;border:0;background:none;color:inherit;font-size:1.25rem}
+.toast button::before{content:"×";content:"×"/""}          /* the second is not read aloud; older browsers take the first */
 .card{background:var(--card);border:2px solid var(--edge);border-radius:16px;padding:24px}
 .card.narrow{max-width:360px;margin:32px auto}
 .card.narrow h1{margin:0 0 16px}

@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
 import { test, expect, type Locator } from "@playwright/test";
-import { answer, AUTH, login, checkPage, fillOrder, orderPage, deliver, sql, tidyUp } from "./helpers";
+import { answer, AUTH, login, checkPage, fillOrder, holdMessages, orderPage, deliver, sql, tidyUp } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -200,6 +200,61 @@ test.describe("admin", () => {
       }
     } finally {
       await viewer.close();
+      tidyUp(name);
+    }
+  });
+
+  test("messages float on the screen, also far down the page, and go away", async ({ page }, info) => {
+    test.setTimeout(60_000);
+    const name = `Toast ${info.project.name}`, flash = page.locator("main > .flash"), x = flash.getByRole("button", { name: "Close message" });
+    const add = async () => {
+      await page.goto("/orders/new?date=2027-08-11");
+      await fillOrder(page, name, "300");
+      await page.getByRole("button", { name: "Add order" }).click();
+      await expect(flash).toHaveText("Order added.");
+    };
+    try {
+      await add();
+      const top = (await flash.boundingBox())!.y, title = (await page.locator("main h1, main h2").first().boundingBox())!.y;
+      await page.evaluate(() => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 1500); });
+      await expect(flash).toBeInViewport({ ratio: 1 });
+      expect((await flash.boundingBox())!.y).toBe(top);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await x.click();
+      await expect(flash).toHaveCount(0);
+      expect((await page.locator("main h1, main h2").first().boundingBox())!.y).toBe(title);     // the page doesn't jump
+      await add();                                                            // by itself, but not while pointed at
+      if (!info.project.use.hasTouch) {
+        await flash.hover();
+        await page.waitForTimeout(4500);
+        await expect(flash).toBeVisible();
+        await page.mouse.move(0, 700);
+      }
+      await expect(flash).toHaveCount(0, { timeout: 4500 });
+      await add();                                                            // arrived in the background: 3 seconds from coming back
+      const hide = (yes: boolean) => page.evaluate((y) => {
+        Object.defineProperty(document, "hidden", { value: y, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, yes);
+      await hide(true);
+      await page.waitForTimeout(4500);
+      await hide(false);
+      await page.waitForTimeout(1500);
+      await expect(flash).toBeVisible();
+      await expect(flash).toHaveCount(0, { timeout: 3500 });
+      await page.goto("/orders?from=2026-02-30");                             // a mistake stays, in the page
+      await expect(page.locator("main > .flash.bad")).toHaveCSS("position", "static");
+      await expect(x).toHaveCount(0);
+      for (const width of [320, 1280]) {                                      // long, on a small phone
+        await page.setViewportSize({ width, height: 700 });
+        await add();
+        await holdMessages(page);
+        await flash.locator("p").evaluate((p) => { p.textContent = "W".repeat(100) + "'s order marked as processing."; });
+        const b = (await flash.boundingBox())!;
+        expect(b.x).toBeGreaterThanOrEqual(16);
+        expect(b.x + b.width).toBeLessThanOrEqual(width - 16);
+      }
+    } finally {
       tidyUp(name);
     }
   });
