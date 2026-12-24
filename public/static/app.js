@@ -162,10 +162,23 @@ document.addEventListener("beforeinput", function (e) {
   if (e.target.type === "number" && e.data && /[^0-9.,]/.test(e.data)) e.preventDefault();
 });
 
+// A locked price can't be selected: not with the keyboard, the mouse or a tap, also not on its label.
+// It is not "disabled", because then the browser would not send it.
+function lockPrice(box, on) {
+  box.readOnly = on;
+  box.tabIndex = on ? -1 : 0;
+}
+["mousedown", "click"].forEach(function (type) {
+  document.addEventListener(type, function (e) {
+    var label = e.target.closest("label"), box = label && label.control;
+    if (box && box.name === "price" && box.readOnly) e.preventDefault();
+  });
+});
+
 // Products: a free one costs 0, so its price box is locked. Unticked, the price from before comes back.
 function lockPrices() {
   document.querySelectorAll('[name="free"]').forEach(function (tick) {
-    tick.closest(".product").querySelector('[name="price"]').readOnly = tick.checked;
+    lockPrice(tick.closest(".product").querySelector('[name="price"]'), tick.checked);
   });
 }
 window.addEventListener("pageshow", lockPrices);       // also after Back, when the browser puts the ticks back
@@ -300,7 +313,7 @@ function setUpOrderForm(form) {
   function lock(row) {
     var free = freeOf(row);
     free.disabled = editing && !!listPrice(row) && !Number(listPrice(row));     // it has no other price to go back to
-    priceOf(row).readOnly = editing || free.checked;
+    lockPrice(priceOf(row), editing || free.checked);
     row.querySelector('[name="gift"]').value = free.checked ? "1" : "";
   }
   function readFree() {                        // from the prices the page came with

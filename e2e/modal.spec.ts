@@ -1,7 +1,7 @@
 // The order modal on the orders list, and the list itself. Orders made here are tidied up again
 // (other specs compare screenshots).
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { answer, AUTH, checkPage, deliver, fillOrder, orderPage, skipChecks, sql, tidyUp } from "./helpers";
+import { answer, AUTH, checkPage, deliver, expectLocked, fillOrder, orderPage, skipChecks, sql, tidyUp } from "./helpers";
 
 const NAME = "Modal check";
 const MASK = [".modal-body dd.muted"];              // when it was made
@@ -354,7 +354,11 @@ test.describe("admin", () => {
       await price(0).focus();
       await price(0).blur();
       await expect(page.locator(".error")).toHaveCount(0);                    // 0 is right while Free is ticked
+      await expectLocked(page, price(0));
       await free(0).uncheck();
+      await expect(price(0)).not.toHaveCSS("cursor", "not-allowed");
+      await price(0).click();
+      await expect(price(0)).toBeFocused();
       await expect(price(0)).toHaveValue("250");                              // what was typed, not the list price
       await price(0).fill("0");
       await price(0).blur();
@@ -385,6 +389,10 @@ test.describe("admin", () => {
       await page.getByRole("link", { name: "Edit" }).click();
       await expect(free(0)).not.toBeChecked();
       await expect(free(1)).toBeChecked();
+      await expectLocked(page, price(0));
+      await lines.nth(0).locator('[name="qty"]').focus();
+      await page.keyboard.press("Tab");                                       // passes over the price
+      await expect(free(0)).toBeFocused();
       await free(1).uncheck();                                                // both paid: the rows stay, so a slip can be undone
       await expect(total).toHaveText("₱3,300.00");
       await product(1).focus();
@@ -429,6 +437,7 @@ test.describe("admin", () => {
       await row.last().locator("select").selectOption({ label: cups });
       await expect(row.last().getByRole("checkbox")).toBeChecked();
       await expect(row.last().getByRole("checkbox")).toBeDisabled();
+      await expect(row.last().getByRole("checkbox")).toHaveCSS("cursor", "not-allowed");
       await row.last().locator("select").selectOption({ label: "Sago (summer only)" });
       await expect(row.last().getByRole("checkbox")).toBeEnabled();
       await expect(row.last().locator('[name="price"]')).toHaveValue("80.00");

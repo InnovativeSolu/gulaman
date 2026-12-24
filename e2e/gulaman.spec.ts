@@ -1,7 +1,7 @@
 // Every page, as every role, checked by checkPage(): no sideways scroll, accessibility,
 // tap targets, a screenshot to look at, and the approved baseline. Plus role/flow checks.
 import { test, expect } from "@playwright/test";
-import { answer, AUTH, login, checkPage, fillOrder, orderPage, deliver, tidyUp } from "./helpers";
+import { expectLocked, answer, AUTH, login, checkPage, fillOrder, orderPage, deliver, tidyUp } from "./helpers";
 
 const JAN = "/calendar?year=2027&month=1";
 const MASK = ["dd.muted"];                        // "Created" timestamp changes every run
@@ -141,6 +141,7 @@ test.describe("admin", () => {
     await free.check();
     await expect(price).toHaveValue("0.00");
     await expect(price).toHaveJSProperty("readOnly", true);
+    await expectLocked(page, price);
     await free.uncheck();
     await expect(price).toHaveValue("75");
     await expect(price).toHaveJSProperty("readOnly", false);

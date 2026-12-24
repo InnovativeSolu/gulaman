@@ -8,7 +8,7 @@
     </select>
   </label>
   <label class="line-qty">Quantity* <input type="number" inputmode="numeric" step="1" min="1" max="10000" name="qty" value="{{ line['qty'] }}" required></label>
-  <label class="line-price">Price each ₱{{ '*' if new }} <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ line['unit_price'] }}" {{ 'required' if new else 'readonly' }}></label>
+  <label class="line-price">Price each ₱{{ '*' if new }} <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ line['unit_price'] }}" {{ 'required' if new else 'readonly tabindex=-1' }}></label>
   {# app.js ticks it for price 0, and sets the price. An unticked box is not sent, so "gift" says it, one per row. #}
   <label class="check line-free js-only"><input type="checkbox" data-free> Free</label>
   <input type="hidden" name="gift" value="">

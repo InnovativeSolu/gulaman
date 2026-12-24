@@ -1,5 +1,5 @@
 // Shared page checks (sweng template). checkPage() = the "look at it" rule, mechanised.
-import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -49,6 +49,20 @@ export function deliver(name: string) {
 /** Lets the order form send something wrong, to see what the server says and how that is shown. */
 export async function skipChecks(page: Page) {
   await page.locator("form.order").evaluate((f: HTMLFormElement) => { f.noValidate = true; });
+}
+
+/** A locked price box: shows the "not allowed" pointer, and can't be selected. */
+export async function expectLocked(page: Page, price: Locator) {
+  await expect(price).toHaveCSS("cursor", "not-allowed");
+  await price.click();
+  await expect(price).not.toBeFocused();
+  await price.dblclick();
+  await expect(price).not.toBeFocused();
+  await price.locator("xpath=..").click({ position: { x: 5, y: 5 } });              // its label
+  await expect(price).not.toBeFocused();
+  if (test.info().project.use.hasTouch) await price.tap();
+  await expect(price).not.toBeFocused();
+  await expect(price).toHaveAttribute("tabindex", "-1");
 }
 
 /** The parts of the order form that every order needs. */

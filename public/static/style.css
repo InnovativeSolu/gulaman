@@ -211,6 +211,7 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
 .cancel>summary::-webkit-details-marker{display:none}
 .cancel[open]{flex-basis:100%}
 input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
+input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
 #merged:empty{display:none}
 /* what the total is made of */
 .sums{grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;max-width:420px;margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
