@@ -218,7 +218,9 @@ test.describe("admin", () => {
       const top = (await flash.boundingBox())!.y, title = (await page.locator("main h1, main h2").first().boundingBox())!.y;
       await page.evaluate(() => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 1500); });
       await expect(flash).toBeInViewport({ ratio: 1 });
-      expect((await flash.boundingBox())!.y).toBe(top);
+      const box = (await flash.boundingBox())!;
+      expect(box.y).toBe(top);
+      expect(await page.evaluate(() => document.documentElement.clientWidth) - box.x - box.width).toBeCloseTo(16, 0);     // top right
       await page.evaluate(() => window.scrollTo(0, 0));
       await x.click();
       await expect(flash).toHaveCount(0);
