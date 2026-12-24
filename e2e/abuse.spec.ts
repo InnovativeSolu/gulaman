@@ -1,7 +1,7 @@
 // What someone would try by hand before launch: double clicks, stale tabs, expired sessions,
 // Back after logout, hostile text. Orders made here are tidied up again (other specs compare screenshots).
 import { test, expect, type Page } from "@playwright/test";
-import { AUTH, fillOrder, login, skipChecks, tidyUp } from "./helpers";
+import { AUTH, cancelled, fillOrder, login, skipChecks, tidyUp } from "./helpers";
 
 const SAVE = 'form.order button[type="submit"]';
 const NAME = "Abuse check";
@@ -93,7 +93,7 @@ test.describe("admin", () => {
   test("saving an order cancelled in another tab does not bring it back", async ({ page }) => {
     const id = await create(page);
     await page.goto(`/orders/${id}/edit`);
-    await page.request.post(`/orders/${id}/cancel`, { form: { cancel_reason: "They backed out" } });
+    cancelled(id);
     const [res] = await Promise.all([page.waitForResponse(r => r.request().method() === "POST"), page.click(SAVE)]);
     expect(res.status()).toBe(409);
     await expect(page.locator("main > .flash.bad")).toContainText("someone else cancelled this order");

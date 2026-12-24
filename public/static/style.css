@@ -219,10 +219,6 @@ legend{padding:0 8px;color:var(--muted);font-size:.875rem}
 .line:only-child .line-remove{visibility:hidden}
 .lines>.btn{margin-top:8px}
 .discount{max-width:256px;margin-bottom:0}
-/* Cancel order: the button opens a note */
-.cancel>summary{list-style:none}
-.cancel>summary::-webkit-details-marker{display:none}
-.cancel[open]{flex-basis:100%}
 input[readonly]{background:var(--empty);border-style:dashed;color:var(--muted)}
 input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
 #merged:empty{display:none}

@@ -2,7 +2,7 @@
 import re
 
 import pytest
-from conftest import ORDER, _login
+from conftest import ORDER, _login, cancel
 
 PW = "sunny-day-2026"
 
@@ -166,7 +166,7 @@ def test_log_says_who_did_what_to_an_order(app, admin):
             "address": "", "note": "a\r\nStatus: b", "delivery_fee": "50"}
     admin.post("/orders/1/edit", data=edit)
     admin.post("/orders/1/edit", data=edit)                                          # nothing changed: nothing to note
-    ben.post("/orders/1/cancel", data={"cancel_reason": "Wrong day"})
+    cancel(ben, 1, reason="Wrong day")
     admin.post("/orders/1/restore"); admin.post("/orders/1/restore")
     assert log(app)[2:] == [
         ("ben", "created", "order", "Zed", ("Customer: Zed\nContact: 0917 123 4567\nDelivery address: 12 Mabini St\nDate: 12/24/2026\n"
@@ -226,7 +226,7 @@ def test_a_change_that_cannot_be_logged_is_not_made(app, admin, monkeypatch):
     before = rows(app, "orders")
     app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
     monkeypatch.setattr(app, "log", lambda *a: 1 / 0)
-    for url, data in (("/orders/1/edit", {**ORDER, "note": "x"}), ("/orders/1/cancel", {"cancel_reason": "x"}), ("/orders/1/status", {"to": "confirmed"}), ("/orders/new", ORDER)):
+    for url, data in (("/orders/1/edit", {**ORDER, "note": "x"}), ("/orders/1/edit", {**ORDER, "status": "cancelled", "cancel_reason": "x"}), ("/orders/1/status", {"to": "confirmed"}), ("/orders/new", ORDER)):
         assert admin.post(url, data=data).status_code == 500
     assert rows(app, "orders") == before
 

@@ -893,14 +893,12 @@ def show_form(o, lines, old=None, old_lines=(), **hidden):
 
 @app.route("/orders/<int:oid>")
 @login_required
-def order_detail(oid, reason=None):
-    """reason = what was typed in the Cancel order box, shown again after a mistake."""
+def order_detail(oid):
     o, lines = get_order(oid, deleted=session["role"] == "admin")
     made = db().execute("SELECT who FROM activity WHERE kind='order' AND ref=%s AND action='created'", (oid,)).fetchone()
     changed = db().execute("SELECT at, who FROM activity WHERE kind='order' AND ref=%s AND action<>'created' "
                            "ORDER BY id DESC LIMIT 1", (oid,)).fetchone()
-    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]), reason=reason,
-                           seen=fingerprint(o, lines),
+    return render_template("order_detail.html", o=o, lines=lines, next_status=NEXT_STATUS.get(o["status"]),
                            made_by=made["who"] if made else None, changed=changed)
 
 @app.route("/orders/<int:oid>/status", methods=["POST"])
@@ -1018,38 +1016,13 @@ def order_edit(oid):
         changes += [f"Products: {ln['product_name']} → another product called {ln['product_name']}"
                     for ln in d["lines"] if had and ln["product_id"] not in had]
     if changes:
-        log("changed", "order", oid, d["customer_name"], changes)
+        now_cancelled = d["status"] == CANCELLED != o["status"]
+        log("cancelled" if now_cancelled else "changed", "order", oid, d["customer_name"], changes)
     db().commit()
     if d["status"] != o["status"]:
         say_status(d["customer_name"], d["status"])
     else:
         flash("Order updated.")
-    return redirect(url_for("order_detail", oid=oid))
-
-@app.route("/orders/<int:oid>/cancel", methods=["POST"])
-@login_required
-@admin_required
-def order_cancel(oid):
-    """Off the calendar and out of the sales, with a reason. The order and its note stay in the orders list."""
-    o, lines = get_order(oid, lock=True)
-    if final := locked(o):
-        return final
-    reason = request.form.get("cancel_reason", "").strip().replace("\r\n", "\n")
-    if o["status"] == CANCELLED:
-        flash("This order is already cancelled.")
-        return redirect(url_for("order_detail", oid=oid))
-    if not reason or len(reason) > LIMITS["cancel_reason"]:
-        flash(WHY if not reason else f"Reason is too long (max {LIMITS['cancel_reason']} characters).", "bad")
-        return order_detail(oid, reason), 400
-    if request.form.get("seen") not in (None, fingerprint(o, lines)):       # it may be about what the order said before
-        flash("Not cancelled: someone else changed this order while you had it open. This is how it is now. "
-              "To cancel it, press Cancel order again.", "bad")
-        return order_detail(oid, reason), 409
-    db().execute("UPDATE orders SET status=%s, cancel_reason=%s WHERE id=%s", (CANCELLED, reason, oid))
-    log("cancelled", "order", oid, o["customer_name"],
-        before_after(o, {**o, "cancel_reason": reason, "status": CANCELLED}, [*ORDER_FIELDS, STATUS_FIELD]))
-    db().commit()
-    say_status(o["customer_name"], CANCELLED)
     return redirect(url_for("order_detail", oid=oid))
 
 @app.route("/orders/<int:oid>/restore", methods=["POST"])

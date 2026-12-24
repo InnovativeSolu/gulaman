@@ -72,7 +72,7 @@ function send(form, button, done, page, failed) {
   var data = new URLSearchParams(new FormData(form, button));      // before the button changes
   var label = button && button.textContent;
   form.sending = true;
-  if (button) button.textContent = button.classList.contains("danger") ? "Cancelling…" : "Saving…";
+  if (button) button.textContent = "Saving…";
   function finish(call) {
     clearTimeout(timer);
     form.sending = false;
@@ -759,7 +759,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
     var to = (link || row.querySelector("a")).href;
     if (modal.open) leave(function () { open(to); }); else open(to);
   });
-  // Save, Cancel order and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
+  // Save, Restore order and "Mark as" inside the modal: success refreshes the list, mistakes are shown in the modal.
   document.addEventListener("submit", function (e) {
     var form = e.target, mine = opened;
     if (e.defaultPrevented || !modal.contains(form)) return;

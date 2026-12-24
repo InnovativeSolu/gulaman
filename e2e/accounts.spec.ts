@@ -82,9 +82,10 @@ test("activity: says who changed what, and an order opens in the modal", async (
   await modal.getByRole("link", { name: "See all changes to this order" }).click();
   await expect(page.locator(".activity > li")).toHaveCount(2);
   await page.locator(".activity a").first().click();
-  await modal.locator("summary", { hasText: "Cancel order" }).click();
+  await modal.getByRole("link", { name: "Edit" }).click();
+  await modal.getByLabel("Status").selectOption("cancelled");
   await modal.getByLabel("Reason").fill("Wrong day");
-  await modal.getByRole("button", { name: "Yes, cancel this order" }).click();
+  await modal.getByRole("button", { name: "Save changes" }).click();
   await expect(first).toContainText("admin cancelled order");
   await expect(first).toContainText("Reason: empty → Wrong day");
   tidyUp(name);

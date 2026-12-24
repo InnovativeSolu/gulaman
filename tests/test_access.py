@@ -25,7 +25,6 @@ ACCESS = {
     ("POST", "/orders/new"):             ("login", "deny", "ok"),
     ("GET",  "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/edit"):  ("login", "deny", "ok"),
-    ("POST", "/orders/<int:oid>/cancel"): ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/restore"): ("login", "deny", "ok"),
     ("POST", "/orders/<int:oid>/status"): ("login", "ok",  "ok"),
     ("GET",  "/analytics"):              ("login", "deny", "ok"),
@@ -45,7 +44,7 @@ ROLES = ("logged out", "viewer", "admin")
 PUBLIC_REDIRECTS = {("POST", "/logout")}      # allowed for all, and goes to /login by design
 # Valid form data, so a "deny" can only come from the permission check, never from validation.
 FORMS = {"/orders/new": ORDER, "/orders/<int:oid>/edit": {**ORDER, "customer_name": "Changed"},
-         "/orders/<int:oid>/status": {"to": "confirmed"}, "/orders/<int:oid>/cancel": {"cancel_reason": "They backed out"},
+         "/orders/<int:oid>/status": {"to": "confirmed"},
          "/products": {"name": "Sago", "price": "50"},
          "/accounts": {"username": "newbie", "password": "long-enough-1", "role": "admin"},
          "/accounts/<int:aid>/password": {"password": "long-enough-2"},
@@ -192,8 +191,8 @@ def test_odd_input_never_crashes(real_errors, clients, order_id, value):
     for k in ORDER:
         got[f"form {k}"] = admin.post("/orders/new", data={**ORDER, k: value})
         got[f"form second {k}"] = admin.post("/orders/new", data={**ORDER, k: [ORDER[k], value]})
-    got["cancel reason"] = admin.post(f"/orders/{order_id}/cancel", data={"cancel_reason": value})
-    got["cancel seen"] = admin.post(f"/orders/{order_id}/cancel", data={"cancel_reason": "x", "seen": value})
+    for k in ("cancel_reason", "seen", "status_was"):
+        got[f"cancel {k}"] = admin.post(f"/orders/{order_id}/edit", data={**ORDER, "status": "cancelled", "cancel_reason": "x", k: value})
     got["status"] = admin.post(f"/orders/{order_id}/status", data={"to": value})
     for k in ("name", "price"):
         got[f"product {k}"] = admin.post("/products", data={"name": "Sago", "price": "50", k: value})

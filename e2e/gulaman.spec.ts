@@ -691,13 +691,15 @@ test.describe("admin", () => {
     await page.fill('[name="qty"]', "2");
     await page.click('form.order button[type="submit"]');
     await expect(page.locator("body")).toContainText("₱200.00");
-    await page.locator("summary", { hasText: "Cancel order" }).click();
-    const reason = page.getByLabel("Reason"), yes = page.getByRole("button", { name: "Yes, cancel this order" });
+    await expect(page.getByText("Cancel order")).toHaveCount(0);                 // cancelling is a status in the form
+    await page.getByRole("link", { name: /edit/i }).click();
+    await page.getByLabel("Status").selectOption("cancelled");
+    const reason = page.getByLabel("Reason"), yes = page.getByRole("button", { name: "Save changes" });
     await yes.click();
-    await expect(page.locator(".cancel .error")).toHaveText("Type the reason.");
+    await expect(page.locator("form.order .error")).toHaveText("Type the reason.");
     await reason.fill("   ");
     await yes.click();
-    await expect(page.locator(".cancel .error")).toHaveText("Type the reason.");
+    await expect(page.locator("form.order .error")).toHaveText("Type the reason.");
     await reason.fill("They backed out");
     await yes.click();
     await expect(page.locator("main > .flash.cancelled")).toHaveText(/'s order marked as cancelled\.$/);
@@ -720,7 +722,7 @@ test.describe("viewer", () => {
     expect((await page.request.get("/orders/new")).status()).toBe(403);
     expect((await page.request.get("/products")).status()).toBe(403);
     expect((await page.request.get("/analytics")).status()).toBe(403);
-    expect((await page.request.post("/orders/1/cancel", { form: { cancel_reason: "x" } })).status()).toBe(403);
+    expect((await page.request.post("/orders/1/edit", { form: { status: "cancelled", cancel_reason: "x" } })).status()).toBe(403);
   });
 
   test("logout, then Back does not show orders", async ({ page, context }) => {

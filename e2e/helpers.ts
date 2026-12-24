@@ -41,6 +41,10 @@ export function sql(query: string) {
 export function tidyUp(name: string) {
   sql(`UPDATE orders SET deleted_at = 'test', status = 'pending', customer_name = 'tidied up' WHERE customer_name LIKE '${name.replace(/'/g, "''")}%'`);
 }
+/** Cancels an order behind the page's back, as someone else would. */
+export function cancelled(id: string | number) {
+  sql(`UPDATE orders SET status = 'cancelled', cancel_reason = 'They backed out' WHERE id = ${Number(id)}`);
+}
 /** Marks every order of a customer as delivered, without two clicks for each. */
 export function deliver(name: string) {
   sql(`UPDATE orders SET status = 'delivered' WHERE customer_name = '${name.replace(/'/g, "''")}'`);

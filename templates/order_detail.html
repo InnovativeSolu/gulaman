@@ -33,16 +33,6 @@
     <a class="btn primary" data-open href="{{ url_for('order_edit', oid=o['id']) }}">Edit</a>
     {% if o['status'] == 'cancelled' %}
     <form method="post" action="{{ url_for('order_restore', oid=o['id']) }}"><button class="btn" type="submit">Restore order</button></form>
-    {% else %}
-    <details class="cancel"{{ ' open' if reason is not none }}>
-      <summary class="btn danger">Cancel order</summary>
-      <form method="post" action="{{ url_for('order_cancel', oid=o['id']) }}">
-        <input type="hidden" name="seen" value="{{ seen }}">
-        <label>Reason* <textarea name="cancel_reason" rows="3" maxlength="2000" required>{{ reason or '' }}</textarea></label>
-        <p class="hint">It leaves the calendar and the sales. You can restore it later.</p>
-        <button class="btn danger" type="submit">Yes, cancel this order</button>
-      </form>
-    </details>
     {% endif %}
   </div>
   {% elif next_status %}

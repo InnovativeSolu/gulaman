@@ -61,7 +61,7 @@
       </select>
     </label>
     {# app.js shows it only for the status Cancelled #}
-    <label>Reason* <textarea name="cancel_reason" rows="2" maxlength="2000">{{ o['cancel_reason'] or '' }}</textarea><span class="hint no-js">Only for a cancelled order</span></label>
+    <label>Reason* <textarea name="cancel_reason" rows="2" maxlength="2000">{{ o['cancel_reason'] or '' }}</textarea><span class="hint">It leaves the calendar and the sales. You can restore it later.</span><span class="hint no-js">Only for a cancelled order.</span></label>
     {% endif %}
     <label>Note <textarea name="note" rows="2" maxlength="2000">{{ o['note'] or '' }}</textarea></label>
     {% if new %}<input type="hidden" name="form_id" value="{{ form_id }}">{% endif %}

@@ -1,7 +1,7 @@
 // The order modal on the orders list, and the list itself. Orders made here are tidied up again
 // (other specs compare screenshots).
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { answer, AUTH, checkPage, deliver, expectLocked, fillOrder, orderPage, skipChecks, sql, tidyUp } from "./helpers";
+import { answer, AUTH, cancelled, checkPage, deliver, expectLocked, fillOrder, orderPage, skipChecks, sql, tidyUp } from "./helpers";
 
 const NAME = "Modal check";
 const MASK = [".modal-body dd.muted"];              // when it was made
@@ -223,7 +223,7 @@ test.describe("admin", () => {
     const href = await row(page).getByRole("link").getAttribute("href");
     await openEdit(page);
     await modal(page).locator('[name="qty"]').fill("7");
-    await page.request.post(href + "/cancel", { form: { cancel_reason: "They backed out" } });
+    cancelled(href!.split("/").pop()!);
     await save(page).click();
     await expect(modal(page).locator(".flash.bad").first()).toContainText("someone else cancelled this order");
     await expect(modal(page).locator('[name="qty"]')).toHaveValue("7");
@@ -248,22 +248,15 @@ test.describe("admin", () => {
     await expect(modal(page).getByRole("heading", { level: 1 })).toHaveText("Ben Santos");
   });
 
-  test("cancelling from the modal needs a reason, and an admin can restore it", async ({ page }, info) => {
+  test("a cancelled order stays in the list with its reason, and an admin can restore it", async ({ page }, info) => {
     await create(page);
     await openByRow(page);
-    const cancel = modal(page).locator("summary", { hasText: "Cancel order" }), reason = modal(page).getByLabel("Reason");
-    const yes = modal(page).getByRole("button", { name: "Yes, cancel this order" });
-    await expect(yes).toBeHidden();
-    await cancel.click();
-    await yes.click();
-    await expect(modal(page).locator(".error")).toHaveText("Type the reason.");
-    await expect(reason).toBeFocused();
-    await checkPage(page, info, "admin-modal-cancel", { fullPage: false, mask: MASK });
-    await cancel.click();                                                       // changed their mind
-    await expect(yes).toBeHidden();
-    await cancel.click();
-    await reason.fill("They backed out");
-    await yes.click();
+    await expect(modal(page).locator(".actions").locator("a, button, summary")).toHaveText(["Edit"]);        // no Cancel order
+    await checkPage(page, info, "admin-modal-pending", { fullPage: false, mask: MASK });
+    await modal(page).getByRole("link", { name: "Edit" }).click();
+    await modal(page).getByLabel("Status").selectOption("cancelled");
+    await modal(page).getByLabel("Reason").fill("They backed out");
+    await save(page).click();
     await expect(page.locator("main > .flash.cancelled")).toContainText("order marked as cancelled.");
     await expect(modal(page)).toBeHidden();
     await expect(row(page)).toContainText("cancelled");                         // still in the list, with its reason
@@ -290,6 +283,7 @@ test.describe("admin", () => {
     await expect(reason).toBeEmpty();
     await save(page).click();
     await expect(modal(page).locator(".error")).toHaveText("Type the reason.");
+    await expect(reason).toBeFocused();
     await reason.scrollIntoViewIfNeeded();
     await checkPage(page, info, "admin-edit-cancelled", { fullPage: false });
     await status.selectOption("pending");
