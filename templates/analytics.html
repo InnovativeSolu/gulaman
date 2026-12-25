@@ -3,32 +3,59 @@
 {% from "_pager.html" import pager %}
 {# Products: each row is its own bar; the number is always written out, the bar only helps to compare. #}
 {% macro bar(value, most) %}<td class="barcell" aria-hidden="true"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none"><rect width="{{ '%.2f'|format(100 * value / most) if most else 0 }}" height="10"></rect></svg></td>{% endmacro %}
-{% block content %}
-<div class="calhead">
-  <a class="btn" href="{{ url_for('analytics', year=prev.year, month=prev.month) }}" aria-label="Previous month">&larr;</a>
-  <h1>{{ month_name }} {{ year }}</h1>
-  <a class="btn" href="{{ url_for('analytics', year=nxt.year, month=nxt.month) }}" aria-label="Next month">&rarr;</a>
-  <a class="btn" href="{{ url_for('analytics') }}">This month</a>
-</div>
+{% macro tiles(sums) %}
 <dl class="tiles">
-  <div class="card"><dt>Gross sales in {{ month_name }}</dt><dd>{{ month_sales['sales']|peso }}</dd></div>
-  <div class="card"><dt>Product cost in {{ month_name }}</dt><dd>{{ month_sales['cost']|peso }}</dd></div>
-  <div class="card"><dt>Net in {{ month_name }}</dt><dd>{{ month_sales['net']|peso }}</dd></div>
-  <div class="card"><dt>Gross sales in {{ year }}</dt><dd>{{ year_sales|peso }}</dd></div>
-  <div class="card"><dt>Net in {{ year }}</dt><dd>{{ year_net|peso }}</dd></div>
-  <div class="card"><dt>Delivered orders in {{ month_name }}</dt><dd>{{ '{:,}'.format(month_sales['orders']) }}</dd></div>
+  <div class="card"><dt>Gross</dt><dd>{{ sums['sales']|peso }}</dd></div>
+  <div class="card"><dt>Net</dt><dd>{{ sums['net']|peso }}</dd></div>
+  <div class="card"><dt>Product cost</dt><dd>{{ sums['cost']|peso }}</dd></div>
+  <div class="card"><dt>Delivered orders</dt><dd>{{ '{:,}'.format(sums['orders']) }}</dd></div>
 </dl>
+{% endmacro %}
+{# Every link lands at the period, so the numbers asked for are in sight. #}
+{% macro to(args) %}{{ url_for('analytics', _anchor='period', **args) }}{% endmacro %}
+{% block content %}
+<h1>Analytics</h1>
+<section id="overall" aria-labelledby="overall-name">
+  <h2 id="overall-name">Overall</h2>
+  {{ tiles(overall) }}
+</section>
+
+<section id="period" aria-labelledby="period-name">
+  <form class="filters units" method="get" action="{{ to({}) }}">
+    {% for unit, args in units.items() %}<a class="btn" href="{{ to(args) }}"{% if unit == period.unit %} aria-current="true"{% endif %}>{{ unit|capitalize }}</a>{% endfor %}
+    <details class="filterbox">
+      <summary class="btn"{% if not period.unit %} aria-current="true"{% endif %}>Dates</summary>
+      <div class="card filterpanel">
+        {# app.js turns the two date boxes into one calendar; without JavaScript the boxes stay. #}
+        <h3 class="part" id="part-date">First and last day</h3>
+        <div class="range" role="group" aria-labelledby="part-date" data-today="{{ today }}" data-needed>
+          <label>From <input type="date" name="from" value="{{ request.args.get('from') or period.args['from'] }}"></label>
+          <label>To <input type="date" name="to" value="{{ request.args.get('to') or period.args['to'] }}"></label>
+        </div>
+        <div class="actions"><button type="submit">Apply</button></div>
+      </div>
+    </details>
+  </form>
+  {# here and not on top of the page: the address lands at this part #}
+  {% if wrong %}<p class="flash bad" role="alert">{{ wrong }} Showing {{ period.name }}.</p>{% endif %}
+  <div class="calhead">
+    {% if beside and beside[0] %}<a class="btn" href="{{ to(beside[0].args) }}" aria-label="Previous {{ period.unit }}">&larr;</a>{% endif %}
+    <h2 id="period-name">{{ period.name }}</h2>
+    {% if beside and beside[1] %}<a class="btn" href="{{ to(beside[1].args) }}" aria-label="Next {{ period.unit }}">&rarr;</a>{% endif %}
+    <a class="btn" href="{{ to(now) }}">{{ 'Today' if period.unit == 'day' else 'This ' ~ (period.unit or 'month') }}</a>
+  </div>
+  {{ tiles(chosen) }}
+</section>
 {% if no_cost %}
-<p class="notice" id="no-cost">The net {% if no_cost|selectattr('this_month')|list %}of {{ month_name }} and {{ year }}{% else %}of {{ year }}{% endif %} is too high. There is no cost yet for:
+<p class="notice" id="no-cost">{% if no_cost|selectattr('in_period')|list %}The net, overall and for {{ period.name }}, is too high.{% else %}The overall net is too high.{% endif %} There is no cost yet for:
   {% for p in no_cost[:5] %}{{ p['name'] or 'orders from before products were added' }}{{ ' (deleted: restore it to type its cost)' if p['deleted_at'] }}{{ ', ' if not loop.last }}{% endfor %}{% if no_cost|length > 5 %} and {{ no_cost|length - 5 }} more{% endif %}.
   <a href="{{ url_for('products') }}">Type it on the Products page</a></p>
 {% endif %}
-<p class="muted">Only delivered orders count, by delivery date. Gross is the price of the products, without delivery fees. Net is gross minus the cost of the products; other expenses are not in it.</p>
-{% if daily %}{{ bar_plot('Daily gross sales in ' ~ month_name, daily_plot) }}{% endif %}
-{% if month_sales['orders'] or year_sales %}{{ bar_plot('Monthly gross sales in ' ~ year, monthly_plot, month) }}{% endif %}
+<p class="muted">Only delivered orders count, by delivery date. Gross is the price of the products plus the delivery fees. Net is gross minus the cost of the products; other expenses are not in it.</p>
+{% if bars %}{{ bar_plot(('Daily' if by_day else 'Monthly') ~ ' gross, ' ~ period.name, bars) }}{% endif %}
 
 <section class="card stats" id="top">
-  <h2>Most ordered products</h2>
+  <h2>Most ordered products, {{ period.name }}</h2>
   {% if products %}
   <table>
     <thead><tr><th>Product</th><th class="barcell" aria-hidden="true"></th><th class="num">Quantity</th></tr></thead>
@@ -37,11 +64,11 @@
     {% endfor %}</tbody>
   </table>
   {{ pager('analytics', top, top_last, pages, 'top', 'top', 'Pages of products') }}
-  {% else %}<p class="muted">No products delivered in {{ month_name }}.</p>{% endif %}
+  {% else %}<p class="muted">No products delivered.</p>{% endif %}
 </section>
 
 <section class="card stats" id="free">
-  <h2>Orders with free products, {{ month_name }}</h2>
+  <h2>Orders with free products, {{ period.name }}</h2>
   {% if free %}
   <table>
     <thead><tr><th>Date</th><th>Customer</th><th>Free products</th></tr></thead>
@@ -51,30 +78,20 @@
   </table>
   {{ pager('analytics', given, given_last, pages, 'free', 'free', 'Pages of orders with free products') }}
   <p class="hint">Free products add nothing to the gross, but their cost is taken off the net.</p>
-  {% else %}<p class="muted">No free products delivered in {{ month_name }}.</p>{% endif %}
+  {% else %}<p class="muted">No free products delivered.</p>{% endif %}
 </section>
 
 <section class="card stats" id="days">
-  <h2>Sales by day, {{ month_name }}</h2>
-  {% if daily %}
+  <h2>Sales by {{ 'day' if by_day else 'month' }}, {{ period.name }}</h2>
+  {% if rows %}
   <table class="money-table">
-    <thead><tr><th>Date</th><th class="num">Orders</th><th class="num">Gross</th><th class="num">Net</th></tr></thead>
-    <tbody>{% for d in daily %}
-      <tr><th scope="row"><a href="{{ url_for('orders', **{'from': d['period'], 'to': d['period'], 'status': 'delivered'}) }}">{{ d['period']|mdy }}</a></th><td class="num" data-says="Orders">{{ '{:,}'.format(d['orders']) }}</td><td class="num" data-says="Gross">{{ d['sales']|peso }}</td><td class="num" data-says="Net">{{ d['net']|peso }}</td></tr>
+    <thead><tr><th>{{ 'Date' if by_day else 'Month' }}</th><th class="num">Orders</th><th class="num">Gross</th><th class="num">Net</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><th scope="row"><a href="{{ url_for('orders', **{'from': r['period'], 'to': r['period'], 'status': 'delivered'}) if by_day else to(r['args']) }}">{{ r['name'] }}</a></th><td class="num" data-says="Orders">{{ '{:,}'.format(r['orders']) }}</td><td class="num" data-says="Gross">{{ r['sales']|peso }}</td><td class="num" data-says="Net">{{ r['net']|peso }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  {{ pager('analytics', days, days_last, pages, 'days', 'days', 'Pages of days') }}
-  <p class="hint">Days without delivered orders are left out.</p>
-  {% else %}<p class="muted">No sales in {{ month_name }}.</p>{% endif %}
-</section>
-
-<section class="card stats">
-  <h2>Sales by month, {{ year }}</h2>
-  <table class="money-table">
-    <thead><tr><th>Month</th><th class="num">Orders</th><th class="num">Gross</th><th class="num">Net</th></tr></thead>
-    <tbody>{% for m in monthly %}
-      <tr{% if m['month'] == month %} aria-current="true"{% endif %}><th scope="row"><a href="{{ url_for('analytics', year=year, month=m['month']) }}">{{ m['name'] }}</a></th><td class="num" data-says="Orders">{{ '{:,}'.format(m['orders']) }}</td><td class="num" data-says="Gross">{{ m['sales']|peso }}</td><td class="num" data-says="Net">{{ m['net']|peso }}</td></tr>
-    {% endfor %}</tbody>
-  </table>
+  {{ pager('analytics', row_page, row_last, pages, 'days', 'days', 'Pages of ' ~ ('days' if by_day else 'months')) }}
+  {% if by_day %}<p class="hint">Days without delivered orders are left out.</p>{% elif not period.unit %}<p class="hint">Of the first and last month, only the chosen days count.</p>{% endif %}
+  {% else %}<p class="muted">No sales.</p>{% endif %}
 </section>
 {% endblock %}

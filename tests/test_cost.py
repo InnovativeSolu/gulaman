@@ -36,9 +36,11 @@ def deliver(app):
         con.execute("UPDATE orders SET status = 'delivered' WHERE status IN ('pending', 'confirmed')")
 
 
-def tiles(admin, qs="year=2026&month=12"):
+def tiles(admin, qs="year=2026&month=12", part="period"):
+    """The amounts of the asked days (or part="overall") by name, and the page."""
     html = admin.get("/analytics?" + qs).text
-    return dict(re.findall(r'<div class="card"><dt>(.*?)</dt><dd>(.*?)</dd>', html)), html
+    section = re.search(rf'<section id="{part}".*?</section>', html, re.DOTALL)[0]
+    return dict(re.findall(r'<div class="card"><dt>(.*?)</dt><dd>(.*?)</dd>', section)), html
 
 
 def last_log(app):
@@ -55,10 +57,11 @@ def test_net_is_gross_minus_cost(app, admin):
     deliver(app)
     order(admin, customer_name="Not delivered yet", qty="5")
     t, html = tiles(admin)
-    assert t == {"Gross sales in December": "₱1,260.00", "Product cost in December": "₱751.50", "Net in December": "₱508.50",
-                 "Gross sales in 2026": "₱1,560.00", "Net in 2026": "₱628.00", "Delivered orders in December": "2"}
-    assert _stats(html)["Sales by day, December"] == [["12/05/2026", "2", "₱1,260.00", "₱508.50"]]
-    assert _stats(html)["Sales by month, 2026"][10:] == [["November", "1", "₱300.00", "₱119.50"], ["December", "2", "₱1,260.00", "₱508.50"]]
+    assert t == {"Gross": "₱1,360.00", "Net": "₱608.50", "Product cost": "₱751.50", "Delivered orders": "2"}      # with 2 × 50 delivery
+    assert _stats(html)["Sales by day, December 2026"] == [["12/05/2026", "2", "₱1,360.00", "₱608.50"]]
+    t, html = tiles(admin, "from=2026-01-01&to=2026-12-31")
+    assert t == {"Gross": "₱1,710.00", "Net": "₱778.00", "Product cost": "₱932.00", "Delivered orders": "3"}
+    assert _stats(html)["Sales by month, 2026"][10:] == [["Nov 2026", "1", "₱350.00", "₱169.50"], ["Dec 2026", "2", "₱1,360.00", "₱608.50"]]
     assert 'id="no-cost"' not in html
 
 
@@ -76,14 +79,14 @@ def test_an_order_keeps_the_cost_of_when_it_was_made(app, admin):
 def test_the_first_cost_also_counts_for_orders_already_made(app, admin):
     order(admin); order(admin); deliver(app)
     t, html = tiles(admin)
-    assert (t["Product cost in December"], t["Net in December"]) == ("₱0.00", "₱1,200.00")
+    assert (t["Product cost"], t["Net"]) == ("₱0.00", "₱1,300.00")
     note = re.search(r'id="no-cost">(.*?)</p>', html, re.DOTALL)[1]
-    assert "of December and 2026 is too high" in note and "Gulaman" in note
+    assert "The net, overall and for December 2026, is too high." in note and "Gulaman" in note
     before = [{**o} for o in rows(app)]
     save(admin, "100")
     assert last_log(app) == ("changed", "Gulaman", "Cost: empty → ₱100.00\nCost in 2 orders already made: empty → ₱100.00")
     t, html = tiles(admin)
-    assert (t["Product cost in December"], t["Net in December"]) == ("₱400.00", "₱800.00") and 'id="no-cost"' not in html
+    assert (t["Product cost"], t["Net"]) == ("₱400.00", "₱900.00") and 'id="no-cost"' not in html
     assert rows(app) == before                                                # the orders themselves are as they were
 
 
@@ -152,9 +155,9 @@ def test_one_wrong_product_saves_no_cost_at_all(app, admin):
 
 def test_a_free_product_costs_something_and_the_net_can_be_a_loss(app, admin):
     save(admin, "100")
-    order(admin, product_id=["1", "1"], qty=["1", "4"], price=["300", "0"], gift=["", "1"], down_payment="0"); deliver(app)
+    order(admin, product_id=["1", "1"], qty=["1", "4"], price=["300", "0"], gift=["", "1"], down_payment="0", delivery_fee="0"); deliver(app)
     t, _ = tiles(admin)
-    assert (t["Gross sales in December"], t["Product cost in December"], t["Net in December"]) == ("₱300.00", "₱500.00", "−₱200.00")
+    assert (t["Gross"], t["Product cost"], t["Net"]) == ("₱300.00", "₱500.00", "−₱200.00")
 
 
 def test_cancelled_orders_cost_nothing(app, admin):
@@ -168,7 +171,7 @@ def test_the_note_names_what_has_no_cost(app, admin):
     with app.connect() as con:
         con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES ('Old', '2026-11-05', 'x', 900, 'delivered')")
     note = re.sub(r"\s+", " ", re.search(r'id="no-cost">(.*?)</p>', tiles(admin)[1], re.DOTALL)[1])
-    assert "The net of 2026 is too high" in note
+    assert "The overall net is too high." in note
     assert "Gulaman (deleted: restore it to type its cost), orders from before products were added." in note
     with app.connect() as con:
         for n in range(6):
@@ -240,9 +243,9 @@ def test_orders_saved_by_an_older_version_have_the_cost_of_the_product(app, admi
     with app.connect() as con:
         con.execute("UPDATE order_items SET unit_cost = NULL")
     t, html = tiles(admin)
-    assert t["Product cost in December"] == "₱200.00" and 'id="no-cost"' not in html
+    assert t["Product cost"] == "₱200.00" and 'id="no-cost"' not in html
     save(admin, "150")                                                        # the new cost is not for that order
-    assert line_costs(app) == [100] and tiles(admin)[0]["Product cost in December"] == "₱200.00"
+    assert line_costs(app) == [100] and tiles(admin)[0]["Product cost"] == "₱200.00"
 
 
 def test_costs_are_in_the_backup(app, admin, tmp_path):

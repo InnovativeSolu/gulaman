@@ -12,6 +12,7 @@ import sys
 from decimal import Decimal
 from functools import cache, wraps
 from itertools import zip_longest
+from typing import NamedTuple
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -1248,62 +1249,137 @@ def plot(points, thick):
                   "high": round(max(float(amount * px), 2), 1) if amount else 0, "label": label, "says": says}
                  for i, (label, says, amount) in enumerate(points)]}
 
+FIRST_DAY = datetime.date(2021, 1, 1)       # no order is older: the form never accepted an earlier date
+
+class Period(NamedTuple):
+    """The days the analytics are about, the last one included."""
+    start: datetime.date
+    end: datetime.date
+
+    @classmethod
+    def of(cls, unit, day):
+        """The whole day, month or year that a date is in."""
+        first = day.replace(day=1) if unit == "month" else day.replace(month=1, day=1) if unit == "year" else day
+        last = {"day": day, "year": day.replace(month=12, day=31),
+                "month": day.replace(day=calendar.monthrange(day.year, day.month)[1])}[unit]
+        return cls(first, last)
+
+    @property
+    def unit(self):
+        """day, month or year when it is exactly one of those; "" for other dates."""
+        return next((u for u in ("day", "month", "year") if self.of(u, self.start) == self), "")
+
+    @property
+    def name(self):
+        first, last = mdy(self.start.isoformat()), mdy(self.end.isoformat())
+        return {"day": first, "month": f"{calendar.month_name[self.start.month]} {self.start.year}",
+                "year": str(self.start.year)}.get(self.unit, f"{first} – {last}")
+
+    @property
+    def args(self):
+        """As in the address, and as dates are stored."""
+        return {"from": self.start.isoformat(), "to": self.end.isoformat()}
+
+    def allowed(self):
+        return FIRST_DAY <= self.start <= self.end <= datetime.date.fromisoformat(day_limits()[1])
+
+def asked_period():
+    """(period, what is wrong with the dates): ?from= &to=, or a month as ?year= &month= (older links).
+    Without them, or when they are wrong: this month."""
+    this_month = Period.of("month", local_today())
+    raw = [(label, request.args.get(label.lower(), "").strip()) for label in ("From", "To")]
+    if not any(text for _, text in raw):
+        year, month = asked_month()[:2]
+        asked = Period.of("month", datetime.date(year, month, 1))
+        return (asked if asked.allowed() else this_month), ""
+    if not all(text for _, text in raw):
+        return this_month, "Choose both dates, “From” and “To”."
+    dates = []
+    for label, text in raw:
+        try:
+            dates.append(datetime.date.fromisoformat(text))
+        except ValueError:
+            return this_month, f"“{label}” is not a real date."
+    asked = Period(*dates)
+    if asked.start > asked.end:
+        return this_month, "“From” is after “To”. Swap the two dates."
+    if not asked.allowed():
+        return this_month, f"Choose dates from {mdy(FIRST_DAY.isoformat())} to {mdy(day_limits()[1])}."
+    return asked, ""
+
 @app.route("/analytics")
 @login_required
 @admin_required
 def analytics():
-    """Gross = product price, net = gross minus product cost, by delivery date. Only delivered orders count."""
-    year, month, prev, nxt = asked_month()
-    this_month = f"{year:04d}-{month:02d}-%"
-    # The cost is added up per order first: joining the lines themselves would count an order's total once per line.
-    sales = ("SELECT left(o.order_date, %s) AS period, COALESCE(SUM(o.total), 0) AS sales, SUM(c.cost) AS cost, "
-             "COALESCE(SUM(o.total), 0) - SUM(c.cost) AS net, count(*) AS orders FROM orders o CROSS JOIN LATERAL "
-             "(SELECT COALESCE(SUM(i.qty * COALESCE(i.unit_cost, p.cost)), 0) AS cost "
-             "FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = o.id) c "
-             "WHERE o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' GROUP BY 1 ORDER BY 1")
+    """Gross = product price + delivery fee, net = gross minus product cost, by delivery date. Only delivered orders
+    count. First everything so far, then the asked period; all the lists are about that period."""
+    (period, wrong), today = asked_period(), local_today()
+    days = tuple(period.args.values())
+    def sales(width, when="", args=()):
+        """One row per day (width 10), per month (7) or for everything (0). when = fixed text only.
+        The cost is added up per order first: joining the lines themselves would count an order's total once per line."""
+        return db().execute(
+            "SELECT left(o.order_date, %s) AS period, SUM(o.gross) AS sales, SUM(c.cost) AS cost, "  # nosec B608
+            "SUM(o.gross) - SUM(c.cost) AS net, count(*) AS orders "
+            "FROM (SELECT *, COALESCE(total, 0) + COALESCE(delivery_fee, 0) AS gross FROM orders) o CROSS JOIN LATERAL "
+            "(SELECT COALESCE(SUM(i.qty * COALESCE(i.unit_cost, p.cost)), 0) AS cost "
+            "FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = o.id) c "
+            "WHERE o.deleted_at IS NULL AND o.status = 'delivered'" + when + " GROUP BY 1 ORDER BY 1", (width, *args)).fetchall()
     none = {"sales": Decimal(0), "cost": Decimal(0), "net": Decimal(0), "orders": 0}
-    daily = db().execute(sales, (10, this_month)).fetchall()
-    found = {r["period"]: r for r in db().execute(sales, (7, f"{year:04d}-%")).fetchall()}
-    monthly = [{"month": m, "name": calendar.month_name[m],
-                **found.get(f"{year:04d}-{m:02d}", none)} for m in range(1, 13)]
+    dates = [period.start + datetime.timedelta(days=n) for n in range((period.end - period.start).days + 1)]
+    by_day = len(dates) <= 62           # longer: a bar and a row per month
+    sold = sales(10 if by_day else 7, " AND o.order_date BETWEEN %s AND %s", days)
+    found = {r["period"]: r for r in sold}
     def says(when, r):
         return f"{when}: {peso(r['sales'])}, {r['orders']:,} order{'' if r['orders'] == 1 else 's'}"
-    by_day = {r["period"]: r for r in daily}
-    dates = [f"{year:04d}-{month:02d}-{d:02d}" for d in range(1, calendar.monthrange(year, month)[1] + 1)]
-    daily_plot = plot([(d if d == 1 or d % 5 == 0 else "", says(mdy(iso), r), r["sales"]) for d, iso in
-                       enumerate(dates, 1) for r in [by_day.get(iso, none)]], .7)
-    monthly_plot = plot([(calendar.month_abbr[m["month"]], says(f"{m['name']} {year}", m), m["sales"])
-                         for m in monthly], .5)
+    if by_day:
+        # Under the bars: every day of a few, else some of them, so the numbers never touch on a phone.
+        def label(d):
+            return d if len(dates) <= 10 or d in (1, 10, 20) or (len(dates) <= 31 and d % 5 == 0) else ""
+        bars = plot([(label(d.day), says(mdy(d.isoformat()), r), r["sales"])
+                     for d in dates for r in [found.get(d.isoformat(), none)]], .7)
+        rows = [{**r, "name": mdy(r["period"])} for r in sold]
+    else:
+        months = [Period.of("month", d) for d in dates if d.day == 1 or d == period.start]
+        rows = [{**found.get(m.args["from"][:7], none), "name": f"{calendar.month_abbr[m.start.month]} {m.start.year}", "args": m.args} for m in months]
+        bars = plot([(calendar.month_abbr[m.start.month] if len(months) <= 12 else str(m.start.year) if m.start.month == 1 else "",
+                      says(m.name, r), r["sales"]) for m, r in zip(months, rows, strict=True)], .5)
     products = db().execute(
         "SELECT p.name, SUM(i.qty) AS qty FROM order_items i JOIN orders o ON o.id = i.order_id "
         "JOIN products p ON p.id = i.product_id "
-        "WHERE o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
-        "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", (this_month,)).fetchall()
+        "WHERE o.order_date BETWEEN %s AND %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
+        "GROUP BY p.id, p.name ORDER BY qty DESC, lower(p.name)", days).fetchall()
     free = db().execute(
         "SELECT o.id, o.order_date, o.customer_name, "
         "string_agg(to_char(i.qty, 'FM999,999') || ' × ' || i.product_name, ', ' ORDER BY i.id) AS products "
         "FROM orders o JOIN order_items i ON i.order_id = o.id "
-        "WHERE i.unit_price = 0 AND o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
-        "GROUP BY o.id ORDER BY o.order_date, o.id", (this_month,)).fetchall()
+        "WHERE i.unit_price = 0 AND o.order_date BETWEEN %s AND %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
+        "GROUP BY o.id ORDER BY o.order_date, o.id", days).fetchall()
     # What makes the net too high: products without a cost, and orders from before there were products (name is empty).
     no_cost = db().execute(
-        "SELECT p.name, p.deleted_at, bool_or(o.order_date LIKE %s) AS this_month "
+        "SELECT p.name, p.deleted_at, bool_or(o.order_date BETWEEN %s AND %s) AS in_period "
         "FROM orders o LEFT JOIN order_items i ON i.order_id = o.id LEFT JOIN products p ON p.id = i.product_id "
-        "WHERE COALESCE(i.unit_cost, p.cost) IS NULL AND o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
-        "GROUP BY p.id ORDER BY lower(p.name)", (this_month, f"{year:04d}-%")).fetchall()
+        "WHERE COALESCE(i.unit_cost, p.cost) IS NULL AND o.deleted_at IS NULL AND o.status = 'delivered' "
+        "GROUP BY p.id ORDER BY lower(p.name)", days).fetchall()
     size = 10           # three lists on this page, so each has its own page number: ?top=, ?free= and ?days=
+    row_size = size if by_day else 12
     top, top_last = page_of(len(products), "top", size)
     given, given_last = page_of(len(free), "free", size)
-    days, days_last = page_of(len(daily), "days", size)
-    return render_template("analytics.html", year=year, month=month, month_name=calendar.month_name[month],
-                           prev=prev, nxt=nxt, daily=daily[(days - 1) * size:days * size], monthly=monthly,
+    row_page, row_last = page_of(len(rows), "days", row_size)
+    beside = [Period.of(period.unit, d) for d in (period.start - datetime.timedelta(days=1), period.end + datetime.timedelta(days=1))
+              ] if period.unit else []
+    here = today if period.start <= today <= period.end else period.start       # where Day, Month and Year go to
+    return render_template("analytics.html", period=period, wrong=wrong, overall=next(iter(sales(0)), none),
+                           chosen={k: sum(r[k] for r in sold) for k in none},
+                           beside=[p if p.allowed() else None for p in beside],
+                           units={u: Period.of(u, here).args for u in ("day", "month", "year")},
+                           now=Period.of(period.unit or "month", today).args, today=today.isoformat(),
+                           by_day=by_day, bars=bars if sold and len(dates) > 1 else None,
+                           rows=rows[(row_page - 1) * row_size:row_page * row_size] if sold else [],
                            products=products[(top - 1) * size:top * size], most=products[0]["qty"] if products else 0,
                            free=free[(given - 1) * size:given * size], given=given, given_last=given_last,
-                           pages={"year": year, "month": month, "top": top, "free": given, "days": days},
-                           top=top, top_last=top_last, days=days, days_last=days_last,
-                           daily_plot=daily_plot, monthly_plot=monthly_plot,
-                           month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly),
-                           year_net=sum(m["net"] for m in monthly), no_cost=no_cost)
+                           pages={**period.args, "top": top, "free": given, "days": row_page},
+                           top=top, top_last=top_last, row_page=row_page, row_last=row_last, no_cost=no_cost)
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)   # local dev only

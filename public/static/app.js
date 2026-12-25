@@ -485,7 +485,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   });
 });
 
-// Orders filters: one calendar for the first and last day, in place of the two date boxes (which are still sent).
+// Orders and Analytics: one calendar for the first and last day, in place of the two date boxes (which are still sent).
 (function () {
   var box = document.querySelector(".range"), panel = document.querySelector(".filterbox");
   if (!box) return;
@@ -526,7 +526,7 @@ document.querySelectorAll(".plot").forEach(function (plot) {
     text.textContent = first ? mdy(first) + ". Tap another day for a range." :
       !a && !b ? "Tap a day, or a first and last day." :
       a === b ? mdy(a) : a && b ? mdy(a) + " – " + mdy(b) : a ? "From " + mdy(a) : "Until " + mdy(b);
-    any.hidden = !a && !b;
+    any.hidden = (!a && !b) || "needed" in box.dataset;     // Analytics always has dates
   }
   function draw() {
     title.textContent = names[month] + " " + year;

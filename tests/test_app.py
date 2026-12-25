@@ -601,7 +601,7 @@ def test_deleted_product_leaves_the_order_form_but_not_the_past(app, admin):
     assert "2 × Gulaman" in admin.get("/orders/1").get_data(as_text=True)
     assert "Gulaman (deleted)</option>" in admin.get("/orders/1/edit").get_data(as_text=True)
     assert admin.post("/orders/1/edit", data={**ORDER, "order_date": "2026-12-10", "qty": "3", "status": "delivered"}).status_code == 302
-    assert _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))["Most ordered products"] == [["Gulaman", "3"]]
+    assert _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))["Most ordered products, December 2026"] == [["Gulaman", "3"]]
     # its name is still taken, and says where to find it
     r = admin.post("/products", data={"name": "gulaman", "price": "5"})
     assert r.status_code == 400 and b"Restore it below instead" in r.data
@@ -1279,7 +1279,7 @@ def _deliver(app):
 
 def test_analytics_adds_up(app, admin):
     add_product(admin, "Leche flan", "120")
-    dec = {"down_payment": "0", "delivery_fee": "75"}                      # the fee must not count as sales
+    dec = {"down_payment": "0", "delivery_fee": "75"}                      # the fee counts, the down payment does not
     _add(admin, **dec, order_date="2026-12-05", qty="3", price="0.10")
     _add(admin, **dec, order_date="2026-12-05", product_id=["1", "2"], qty=["1", "9"], price=["300", "99.99"])
     _add(admin, **{**dec, "down_payment": "100"}, order_date="2026-12-31", qty="1", price="1000")
@@ -1293,17 +1293,101 @@ def test_analytics_adds_up(app, admin):
     _hide(app, 9)
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
     t = _stats(html)
-    assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
-    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱1,200.21", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00", "₱1,000.00"]]     # no costs yet: net = gross
-    months = {r[0]: r[1:] for r in t["Sales by month, 2026"]}
-    assert len(months) == 12 and months["December"] == ["3", "₱2,200.21", "₱2,200.21"]
-    assert months["November"] == ["1", "₱50.00", "₱50.00"] and months["January"] == ["0", "₱0.00", "₱0.00"]
-    assert "<dd>₱2,250.21</dd>" in html                                    # the year
+    assert t["Most ordered products, December 2026"] == [["Leche flan", "9"], ["Gulaman", "5"]]
+    assert t["Sales by day, December 2026"] == [["12/05/2026", "2", "₱1,350.21", "₱1,350.21"], ["12/31/2026", "1", "₱1,075.00", "₱1,075.00"]]     # no costs yet: net = gross
+    assert _sums(html, "period") == ["₱2,425.21", "₱2,425.21", "₱0.00", "3"]
+    assert _sums(html, "overall") == ["₱2,632.21", "₱2,632.21", "₱0.00", "5"]      # every year
+    html = admin.get("/analytics?from=2026-01-01&to=2026-12-31").text
+    months = {r[0]: r[1:] for r in _stats(html)["Sales by month, 2026"]}
+    assert len(months) == 12 and months["Dec 2026"] == ["3", "₱2,425.21", "₱2,425.21"]
+    assert months["Nov 2026"] == ["1", "₱125.00", "₱125.00"] and months["Jan 2026"] == ["0", "₱0.00", "₱0.00"]
+    assert _sums(html, "period") == ["₱2,550.21", "₱2,550.21", "₱0.00", "4"]
+
+
+def _sums(html, part):
+    """The four amounts of a part of the page: gross, net, cost, orders."""
+    return re.findall(r"<dd>(.*?)</dd>", re.search(rf'<section id="{part}".*?</section>', html, re.DOTALL)[0])
+
+
+def _period(admin, start, end):
+    """(name, {link: (first day, last day)}) of the analytics for these days."""
+    html = admin.get("/analytics", query_string={"from": start, "to": end}).text
+    section = re.search(r'<section id="period".*?</section>', html, re.DOTALL)[0]
+    links = {re.search(r'aria-label="([^"]*)"', rest)[1] if "aria-label" in rest else text: (a, b) for a, b, rest, text in
+             re.findall(r'<a class="btn" href="/analytics\?from=([^&]*)&amp;to=([^#]*)#period"([^>]*)>([^<]*)</a>', section)}
+    return re.search(r'id="period-name">([^<]*)<', section)[1], links, re.findall(r'aria-current="true">([^<]*)<', section)
+
+
+def test_analytics_by_day_month_year_or_dates(app, admin, monkeypatch):
+    monkeypatch.setattr(app, "local_today", lambda: datetime.date(2026, 12, 25))
+    name, links, now = _period(admin, "2028-02-01", "2028-02-29")             # a leap year
+    assert (name, now) == ("February 2028", ["Month"])
+    assert links == {"Day": ("2028-02-01",) * 2, "Month": ("2028-02-01", "2028-02-29"), "Year": ("2028-01-01", "2028-12-31"),
+                     "Previous month": ("2028-01-01", "2028-01-31"), "Next month": ("2028-03-01", "2028-03-31"), "This month": ("2026-12-01", "2026-12-31")}
+    name, links, now = _period(admin, "2026-12-31", "2026-12-31")
+    assert (name, now) == ("12/31/2026", ["Day"]) and links["Today"] == ("2026-12-25",) * 2
+    assert links["Previous day"] == ("2026-12-30",) * 2 and links["Next day"] == ("2027-01-01",) * 2
+    name, links, now = _period(admin, "2026-01-01", "2026-12-31")
+    assert (name, now) == ("2026", ["Year"]) and links["This year"] == links["Year"]
+    assert links["Previous year"] == ("2025-01-01", "2025-12-31") and links["Next year"] == ("2027-01-01", "2027-12-31")
+    assert links["Month"] == ("2026-12-01", "2026-12-31") and links["Day"] == ("2026-12-25",) * 2        # today is in it
+    name, links, now = _period(admin, "2026-12-05", "2027-01-10")
+    assert (name, now) == ("12/05/2026 – 01/10/2027", ["Dates"]) and not [k for k in links if "Previous" in k or "Next" in k]
+    assert "Previous year" not in _period(admin, "2021-01-01", "2021-12-31")[1]                          # no orders before it
+    assert "Next month" not in _period(admin, "2028-12-01", "2028-12-31")[1]
+
+
+def test_analytics_open_on_this_month(app, admin, monkeypatch):
+    monkeypatch.setattr(app, "local_today", lambda: datetime.date(2027, 2, 10))
+    for url in ("/analytics", "/analytics?from=&to=", "/analytics?year=2050&month=1", "/analytics?year=1&month=1", "/analytics?month=13"):
+        html = admin.get(url).text
+        assert 'id="period-name">February 2027<' in html and 'class="flash' not in html, url
+
+
+@pytest.mark.parametrize("start,end,says", [
+    ("2026-12-31", "2026-12-01", "“From” is after “To”. Swap the two dates."),
+    ("2026-12-01", "", "Choose both dates"), ("", "2026-12-01", "Choose both dates"),
+    ("2026-02-30", "2026-12-01", "“From” is not a real date"), ("2026-12-01", "soon", "“To” is not a real date"),
+    ("0001-01-01", "9999-12-31", "Choose dates from 01/01/2021 to 12/31/2028."), ("2020-12-31", "2021-01-01", "Choose dates from")])
+def test_analytics_refuse_wrong_dates(app, admin, monkeypatch, start, end, says):
+    monkeypatch.setattr(app, "local_today", lambda: datetime.date(2026, 12, 25))
+    html = admin.get("/analytics", query_string={"from": start, "to": end}).text
+    section = re.search(r'<section id="period".*?</section>', html, re.DOTALL)[0]       # where the address lands
+    assert says in section and html.count('class="flash bad') == 1 and 'id="period-name">December 2026<' in html
+
+
+def test_everything_in_the_analytics_follows_the_dates(app, admin):
+    plain = {"down_payment": "0", "delivery_fee": "0"}
+    for date, qty in (("2026-12-04", "1"), ("2026-12-05", "2"), ("2027-01-10", "3"), ("2027-01-11", "4")):
+        _add(admin, **plain, order_date=date, customer_name="On " + date, product_id=["1", "1"], qty=[qty, "1"], price=["300", "0"])
+    _deliver(app)
+    html = admin.get("/analytics?from=2026-12-05&to=2027-01-10").text          # both of these days are in it
+    t, name = _stats(html), "12/05/2026 – 01/10/2027"
+    assert _sums(html, "period") == ["₱1,500.00", "₱1,500.00", "₱0.00", "2"] and _sums(html, "overall")[3] == "4"
+    assert t["Most ordered products, " + name] == [["Gulaman", "7"]]
+    assert [r[1] for r in t["Orders with free products, " + name]] == ["On 2026-12-05", "On 2027-01-10"]
+    assert [r[0] for r in t["Sales by day, " + name]] == ["12/05/2026", "01/10/2027"]
+    assert len(re.findall(r'data-says="[0-9/]+: ', html)) == 37
+    html = admin.get("/analytics?from=2026-12-05&to=2026-12-05").text          # one day: a plot of one bar says nothing
+    assert _sums(html, "period") == ["₱600.00", "₱600.00", "₱0.00", "1"] and 'class="card plot"' not in html
+    html = admin.get("/analytics?from=2026-12-05&to=2027-02-05").text          # 63 days: by month
+    assert _stats(html)["Sales by month, 12/05/2026 – 02/05/2027"] == [
+        ["Dec 2026", "1", "₱600.00", "₱600.00"], ["Jan 2027", "2", "₱2,100.00", "₱2,100.00"], ["Feb 2027", "0", "₱0.00", "₱0.00"]]
+    assert "Of the first and last month, only the chosen days count." in html
+    assert "/analytics?from=2026-12-01&amp;to=2026-12-31#period" in html       # a month opens that month
+
+
+def test_analytics_long_ranges_have_pages(app, admin):
+    _add(admin, order_date="2027-01-05")
+    _deliver(app)
+    html = admin.get("/analytics?from=2026-01-01&to=2027-12-31&days=2").text
+    assert [r[0] for r in next(v for k, v in _stats(html).items() if k.startswith("Sales by month"))][::11] == ["Jan 2027", "Dec 2027"]
+    assert "Page 2 of 2" in html and re.findall(r"<text[^>]*>(20[0-9]+)<", html) == ["2026", "2027"]     # years under the bars
 
 
 def test_analytics_lists_orders_with_free_products(app, admin):
     url = "/analytics?year=2026&month=12"
-    assert "No free products delivered in December." in admin.get(url).text
+    assert "No free products delivered." in admin.get(url).text
     always_free(app, "Cups FREE")
     plain = {"down_payment": "0", "delivery_fee": "0"}
     _add(admin, **plain, customer_name="Zoe", order_date="2026-12-09", product_id=["1", "1", "2"], qty=["10", "1", "1200"], price=["300", "0", "0"])
@@ -1318,42 +1402,42 @@ def test_analytics_lists_orders_with_free_products(app, admin):
     _hide(app, 8)
     html = admin.get(url).text
     t = _stats(html)
-    assert t["Orders with free products, December"] == [["12/05/2026", "Ana", "2 × Gulaman"],
+    assert t["Orders with free products, December 2026"] == [["12/05/2026", "Ana", "2 × Gulaman"],
                                                         ["12/09/2026", "Zoe", "1 × Gulaman, 1,200 × Cups FREE"]]
     assert '<a href="/orders/1">Zoe</a>' in html
-    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱300.00", "₱300.00"], ["12/09/2026", "1", "₱3,000.00", "₱3,000.00"]]
+    assert t["Sales by day, December 2026"] == [["12/05/2026", "2", "₱300.00", "₱300.00"], ["12/09/2026", "1", "₱3,000.00", "₱3,000.00"]]
     # its own pages, and the other lists keep theirs
     for n in range(11):
         _add(admin, **plain, customer_name=f"C{n:02}", order_date="2026-12-20", price="0")
     _deliver(app)
     html = admin.get(url + "&top=1&days=1").text
-    assert len(_stats(html)["Orders with free products, December"]) == 10
+    assert len(_stats(html)["Orders with free products, December 2026"]) == 10
     (link,) = [h.replace("&amp;", "&") for h in re.findall(r'href="(/analytics\?[^"]*#free)"', html)]
     assert "free=2" in link and "top=1" in link and "days=1" in link
-    assert [r[1] for r in _stats(admin.get(link).text)["Orders with free products, December"]][-1] == "C10"
+    assert [r[1] for r in _stats(admin.get(link).text)["Orders with free products, December 2026"]][-1] == "C10"
     for junk in ("&free=99", "&free=0", "&free=x"):
-        assert _stats(admin.get(url + junk).text)["Orders with free products, December"]
+        assert _stats(admin.get(url + junk).text)["Orders with free products, December 2026"]
 
 
-def test_sales_are_the_price_of_the_products(app, admin):
+def test_sales_are_the_price_of_the_products_and_the_delivery_fee(app, admin):
     for _ in range(3):
         _add(admin, order_date="2026-12-05")
     _deliver(app)
     html = admin.get("/analytics?year=2026&month=12").text
-    assert _stats(html)["Sales by day, December"] == [["12/05/2026", "3", "₱1,800.00", "₱1,800.00"]] and html.count("<dd>₱1,800.00</dd>") == 4
-    assert "12/05/2026: ₱1,800.00, 3 orders" in html
+    assert _stats(html)["Sales by day, December 2026"] == [["12/05/2026", "3", "₱1,950.00", "₱1,950.00"]] and html.count("<dd>₱1,950.00</dd>") == 4
+    assert "12/05/2026: ₱1,950.00, 3 orders" in html
     assert "/orders?from=2026-12-05&amp;to=2026-12-05&amp;status=delivered" in html      # the day opens what was counted
 
 
 def test_analytics_empty_month_and_orders_from_before_products(app, admin):
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
-    assert "No sales in December" in html and "No products delivered in December" in html
+    assert "No sales." in html and "No products delivered." in html
     with app.connect() as con:
         con.execute("INSERT INTO orders (customer_name, order_date, items, total, status) VALUES "
                     "('Old', '2026-12-05', 'x', 900, 'delivered'), ('No price', '2026-12-06', 'x', NULL, 'delivered'), "
                     "('No status', '2026-12-07', 'x', 5, NULL)")
     t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
-    assert t["Sales by day, December"] == [["12/05/2026", "1", "₱900.00", "₱900.00"], ["12/06/2026", "1", "₱0.00", "₱0.00"]]
+    assert t["Sales by day, December 2026"] == [["12/05/2026", "1", "₱900.00", "₱900.00"], ["12/06/2026", "1", "₱0.00", "₱0.00"]]
 
 
 def test_analytics_lists_have_pages(app, admin):
@@ -1367,16 +1451,16 @@ def test_analytics_lists_have_pages(app, admin):
     def page(qs):
         html = admin.get("/analytics?year=2026&month=12" + qs).get_data(as_text=True)
         t = _stats(html)
-        return html, [r[0] for r in t["Most ordered products"]], [r[0] for r in t["Sales by day, December"]]
+        return html, [r[0] for r in t["Most ordered products, December 2026"]], [r[0] for r in t["Sales by day, December 2026"]]
     html, top, days = page("")
     assert top == [f"P{n:02}" for n in range(23, 13, -1)] and days == [f"12/{n:02}/2026" for n in range(1, 11)]
     assert html.count("Page 1 of 3") == 2 and "₱276.00" in html              # the totals still count every page
     html, top, days = page("&top=3&days=2")
     assert top == ["P03", "P02", "P01"] and days == [f"12/{n:02}/2026" for n in range(11, 21)]
-    links = [h.replace("&amp;", "&") for h in re.findall(r'href="(/analytics\?[^"]*#[^"]*)"', html)]
+    links = [h.replace("&amp;", "&") for h in re.findall(r'href="(/analytics\?[^"]*#(?:top|free|days))"', html)]
     assert len(links) == 3                                                    # each list keeps the other one's page
     for href in links:
-        assert "year=2026" in href and "month=12" in href and ("days=2" in href) == href.endswith("#top")
+        assert "from=2026-12-01" in href and "to=2026-12-31" in href and ("days=2" in href) == href.endswith("#top")
         assert ("top=3" in href) == href.endswith("#days") and admin.get(href).status_code == 200
     assert [float(w) for w in re.findall(r'<rect width="([^"]*)"', html)] == [13.04, 8.7, 4.35]   # against the best, not the page
     for junk in ("&top=99&days=99", "&top=0&days=-1", "&top=x&days="):
@@ -1386,22 +1470,24 @@ def test_analytics_lists_have_pages(app, admin):
 
 def test_plots_match_the_amounts(app, admin):
     for date, price in (("2028-02-01", "1000"), ("2028-02-29", "4000"), ("2028-02-29", "500"), ("2028-05-10", "0.10")):
-        _add(admin, order_date=date, qty="1", price=price, down_payment="0", delivery_fee="75")
+        _add(admin, order_date=date, qty="1", price=price, down_payment="0", delivery_fee="0")
     with app.connect() as con:                                                 # older than the form accepts is fine here
         con.execute("UPDATE orders SET status=CASE WHEN total=500 THEN 'cancelled' ELSE 'delivered' END")
     html = admin.get("/analytics?year=2028&month=2").get_data(as_text=True)
-    daily, monthly = html.split('<section class="card plot">')[1:3]
+    daily = html.split('<section class="card plot">')[1].split("</section>")[0]
     says = re.findall(r'data-says="([^"]*)"', daily)
     assert len(says) == 29 and says[0] == "02/01/2028: ₱1,000.00, 1 order"          # every day, leap year included
     assert says[28] == "02/29/2028: ₱4,000.00, 1 order" and says[1] == "02/02/2028: ₱0.00, 0 orders"
     high = [float(h) - 4 for h in re.findall(r'class="mark"[^>]* height="([^"]*)"', daily)]
     assert high == [44.0, 176.0]                                                   # 1,000 is a quarter of 4,000
     assert re.findall(r"<text[^>]*>(₱[^<]*)<", daily) == ["₱0", "₱1k", "₱2k", "₱3k", "₱4k"]
+    assert re.findall(r'y="206">([^<]*)<', daily) == ["1", "5", "10", "15", "20", "25"]
+    monthly = admin.get("/analytics?from=2028-01-01&to=2028-12-31").text.split('<section class="card plot">')[1]
     says = re.findall(r'data-says="([^"]*)"', monthly.split("</section>")[0])
     assert len(says) == 12 and says[1] == "February 2028: ₱5,000.00, 2 orders"
     high = [float(h) - 4 for h in re.findall(r'class="mark"[^>]* height="([^"]*)"', monthly.split("</section>")[0])]
     assert high == [176.0, 2.0]                                                    # ten centavos can still be seen
-    empty = admin.get("/analytics?year=2031&month=5").get_data(as_text=True)
+    empty = admin.get("/analytics?year=2027&month=5").get_data(as_text=True)
     assert 'class="card plot"' not in empty
 
 
