@@ -166,7 +166,7 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .dayorders .more a{display:inline-flex;align-items:center;min-height:44px}
 .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.8125rem;font-weight:600;text-transform:capitalize}
 /* a message about a new status looks like that status */
-.pill.pending,.flash.pending{background:#fef9c3;color:#713f12}
+.pill.pending,.flash.pending,.notice{background:#fef9c3;color:#713f12}
 .pill.processing,.flash.processing{background:#dbeafe;color:#1e3a8a}
 .pill.delivered,.flash.delivered{background:#dcfce7;color:#14532d}
 .pill.cancelled,.flash.cancelled{background:#fee2e2;color:#7f1d1d}
@@ -232,9 +232,13 @@ input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
 .sums .bal{padding-top:8px;border-top:1px solid var(--line);margin-top:4px}
 .sums dt.bal{margin-right:-16px}
 /* products page */
-.product{display:grid;grid-template-columns:minmax(0,1fr) 128px auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
+.product{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 16px;align-items:end;padding:8px 16px;margin-bottom:12px}
 .product label{margin:8px 0}
 .product button{margin-bottom:8px}
+.notice{margin:12px 0;padding:8px 16px;border:2px solid;border-radius:12px;overflow-wrap:anywhere}
+.notice a{color:inherit}
+.money{display:grid;grid-template-columns:128px 128px;gap:0 16px;align-items:start}
+.product .check{grid-column:1/-1;margin:0}
 .account.off{background:var(--empty);border-style:dashed}
 .gone{margin-top:24px;padding:16px}
 .gone ul{list-style:none;margin:0;padding:0}
@@ -254,9 +258,10 @@ input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
   .lines>.btn{white-space:normal}
 }
 @media (max-width:760px){
-  /* name and Delete, then the price */
+  /* name and Delete, then price and cost */
+  .money{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))}
   .product{grid-template-columns:minmax(0,1fr) auto}
-  .product:not(.item) label,.product:not(.item) button{grid-column:1/-1}
+  .product:not(.item)>label,.product:not(.item)>button{grid-column:1/-1}
   .product:not(.item):has(.error) button{margin-top:0}
   .product.item button{grid-area:1/2}
 }
@@ -346,6 +351,13 @@ h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
   .tiles dd{white-space:nowrap}
   .stats th,.stats td{padding:0 4px;font-size:.875rem}
   .stats .barcell{width:24%}
+  /* four columns don't fit: date and orders, below them gross and net */
+  .money-table,.money-table tbody{display:block}
+  .money-table thead{display:none}
+  .money-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 8px;padding:0 4px 8px;border-bottom:1px solid var(--line)}
+  .money-table :is(th,td){height:auto;padding:0;border:0}
+  .money-table [data-says=Gross]{text-align:left}
+  .money-table [data-says]::before{content:attr(data-says) " ";color:var(--muted)}
 }
 /* plots: one bar per day or month */
 .plot{padding:16px;margin-bottom:16px}

@@ -147,7 +147,7 @@ test.describe("admin", () => {
     try {
       await page.goto("/products");
       const add = page.locator("form.product"), price = add.locator('[name="price"]');
-      await expect(page.getByRole("checkbox")).toHaveCount(0);
+      await expect(page.getByRole("checkbox", { name: /free/i })).toHaveCount(0);
       await add.locator('[name="name"]').fill("123");
       await price.fill("0");
       await add.getByRole("button").click();
@@ -619,6 +619,7 @@ test.describe("admin", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await expect(plot.locator("g")).toHaveCount(31);
     await expect(plot.locator(".mark")).toHaveCount(1);
+    await plot.evaluate((e) => e.scrollIntoView({ block: "center" }));                    // on a phone it is below the tiles
     const at = async (day: number) => { const b = (await svg.boundingBox())!; return [b.x + b.width * (day - .5) / 31, b.y + 100] as const; };
     await page.mouse.move(...await at(8));
     await expect(says).toHaveText("01/08/2027: ₱0.00, 0 orders");                        // two orders, not delivered yet
@@ -651,6 +652,13 @@ test.describe("admin", () => {
             if (parseFloat(getComputedStyle(e).fontSize) < 16) found.push(`${what} has text under 16px`);      // the iPhone's limit
             if (e.matches("[type=date], [type=time]") && getComputedStyle(e).appearance !== "none") found.push(`${what} has the phone's own size`);
           }
+          for (const t of document.querySelectorAll(".stats table"))
+            if (t.getBoundingClientRect().right > t.parentElement!.getBoundingClientRect().right - 12) found.push(`the table in ${t.parentElement!.id || "a card"} is too wide`);
+          for (const a of document.querySelectorAll(".money-table th a")) {
+            const text = document.createRange();
+            text.selectNodeContents(a);
+            if (new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size > 1) found.push(`${a.textContent} is split`);
+          }
           return found;
         });
         expect(wrong, `${name} at ${width}px`).toEqual([]);
@@ -665,6 +673,7 @@ test.describe("admin", () => {
       await page.goto(path);
       if (path === "/orders") await page.locator(".filterbox > summary").click();
       await expect(page.locator("main")).toBeVisible();
+      await page.locator(".money-table td:not(:nth-child(2))").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
       await fits(page, path);
     }
     await page.goto("/orders?q=Ana");
@@ -688,6 +697,71 @@ test.describe("admin", () => {
       }
     } finally {
       sql(`DELETE FROM products WHERE name = '${name}'`);
+    }
+  });
+
+  test("product cost: the net says what is missing, the first cost fills it in, and a wrong one can be corrected", async ({ page }, info) => {
+    const name = `Halo ${info.project.name}`, tile = (t: string) => page.locator(".tiles .card", { hasText: t }).locator("dd");
+    const item = page.locator(".item", { has: page.locator(`[name="name"][value="${name}"]`) }), cost = item.getByLabel("Cost ₱");
+    const past = item.getByRole("checkbox", { name: "Use this cost in orders already made too" });
+    const month = "/analytics?year=2028&month=2", note = page.locator("#no-cost");
+    const save = async () => { await page.getByRole("button", { name: "Save changes" }).click(); await expect(page.locator(".toast")).toContainText("Products saved."); };
+    try {
+      await page.goto("/products");
+      const add = page.locator("form.product");
+      await add.getByLabel("New product").fill(name);
+      await add.getByLabel("Price ₱").fill("100");
+      await add.getByRole("button", { name: "Add product" }).click();                        // the cost may be left out
+      await expect(item).toBeVisible();
+      await expect(past).toHaveCount(0);
+      await page.goto("/orders/new?date=2028-02-03");
+      await fillOrder(page, name, "100");
+      await page.selectOption('[name="product_id"]', { label: name });
+      await page.fill('[name="qty"]', "5");
+      await page.click('form.order button[type="submit"]');
+      await expect(page).toHaveURL(/calendar/);
+      deliver(name);
+      await page.goto(month);
+      await expect(tile("Net in February")).toHaveText("₱500.00");
+      await expect(note).toContainText(`The net of February and 2028 is too high. There is no cost yet for: ${name}.`);
+      await page.waitForTimeout(3500);                                                       // it is no message that goes away
+      await checkPage(page, info, "admin-analytics-no-cost");
+      await note.getByRole("link").click();
+      await cost.fill("1.234");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(item.locator(".error")).toHaveText("At most 2 decimals, like 99.50.");
+      const tops = await item.locator(".money input").evaluateAll((e) => e.map((i) => i.getBoundingClientRect().top));
+      expect(tops[0]).toBe(tops[1]);                                                         // the message moves neither box
+      await cost.fill("60");
+      await save();
+      await page.goto(month);
+      await expect(note).toHaveCount(0);
+      await expect(tile("Product cost in February")).toHaveText("₱300.00");
+      await expect(tile("Net in February")).toHaveText("₱200.00");
+      await page.goto("/products");
+      await cost.fill("70");
+      await save();
+      await page.goto(month);
+      await expect(tile("Net in February")).toHaveText("₱200.00");                           // a new cost is for new orders
+      await page.goto("/products");
+      await past.check();
+      const send = page.getByRole("button", { name: "Save changes" });
+      await send.click();
+      expect(await answer(page, false)).toContain(`Change the cost in orders already made? Every order with ${name} gets the cost on this page`);
+      await expect(past).toBeChecked();                                                      // "no" saved nothing
+      await send.click();
+      await answer(page, true);
+      await expect(page.locator(".toast")).toContainText("Products saved.");
+      await expect(past).not.toBeChecked();
+      await page.goto(month);
+      await expect(tile("Net in February")).toHaveText("₱150.00");
+      await page.goto("/products");
+      await cost.fill("");                                                                   // known once: 0 or more, not empty
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(item.locator(".error")).toHaveText("Type the cost, or 0 if it costs nothing.");
+    } finally {
+      tidyUp(name);
+      sql(`DELETE FROM order_items USING products p WHERE p.id = product_id AND p.name = '${name}'; DELETE FROM products WHERE name = '${name}'`);
     }
   });
 

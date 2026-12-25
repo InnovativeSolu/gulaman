@@ -191,7 +191,8 @@ CREATE TABLE IF NOT EXISTS products (
     price  NUMERIC(12,2) NOT NULL,
     active BOOLEAN NOT NULL DEFAULT TRUE     -- not used any more: every product can be ordered
 );
-ALTER TABLE products ADD COLUMN IF NOT EXISTS deleted_at TEXT;   -- as in orders; the row stays, old orders point here
+ALTER TABLE products ADD COLUMN IF NOT EXISTS deleted_at TEXT,   -- as in orders; the row stays, old orders point here
+                     ADD COLUMN IF NOT EXISTS cost NUMERIC(12,2);   -- what one costs to make or buy; empty = not known yet
 CREATE UNIQUE INDEX IF NOT EXISTS products_name_idx ON products (lower(name));
 CREATE TABLE IF NOT EXISTS order_items (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -201,6 +202,7 @@ CREATE TABLE IF NOT EXISTS order_items (
     unit_price   NUMERIC(12,2) NOT NULL,     -- must not change past orders
     qty          INTEGER NOT NULL
 );
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit_cost NUMERIC(12,2);   -- cost when ordered, for the net; empty = not known yet
 CREATE INDEX IF NOT EXISTS order_items_order_idx ON order_items (order_id);
 CREATE TABLE IF NOT EXISTS accounts (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -489,7 +491,7 @@ def account_active(aid):
 # ---------- helpers ----------
 def peso(v):
     try:
-        return f"₱{v or 0:,.2f}"
+        return f"−₱{-v:,.2f}" if v and v < 0 else f"₱{v or 0:,.2f}"
     except (TypeError, ValueError):
         return "₱0.00"
 app.jinja_env.filters["peso"] = peso
@@ -570,6 +572,7 @@ def form_lines(editing, old_lines, errors):
     was_named = {ln["product_id"]: ln["product_name"] for ln in old_lines}
     products = {str(p["id"]): p for p in db().execute("SELECT * FROM products").fetchall()
                 if not p["deleted_at"] or p["id"] in was_named}
+    cost_then = {ln["product_id"]: ln["unit_cost"] for ln in old_lines}
     lines = {}          # one row per product; (product, price) because older orders can have one at two prices
     for t in typed:
         p = products.get(t["product_id"])
@@ -596,7 +599,8 @@ def form_lines(editing, old_lines, errors):
             t["unit_price"] = f"{price:.2f}"
         else:
             price = parse_amount(t["unit_price"], f"Price of {p['name']}", errors)
-        line = {"product_id": p["id"], "product_name": was_named.get(p["id"], p["name"]), "unit_price": price, "qty": qty}
+        line = {"product_id": p["id"], "product_name": was_named.get(p["id"], p["name"]), "unit_price": price, "qty": qty,
+                "unit_cost": p["cost"] if cost_then.get(p["id"]) is None else cost_then[p["id"]]}     # as it was when ordered
         same = lines.setdefault((p["id"], price), line)
         if same is not line:
             same["qty"] += qty
@@ -846,12 +850,19 @@ def locked(o):
     flash("Nothing changed: this order is delivered, so it can't be edited or cancelled.", "bad")
     return redirect(url_for("order_detail", oid=o["id"]))
 
+def hold_products():
+    """Before saving an order: no cost can change until it is saved, or the order could keep the one from before.
+    First of all, and always orders, products, order_items, like SCHEMA and products_save(): in another order, two could
+    each wait for the other (deadlock)."""
+    db().execute("LOCK TABLE orders IN ROW EXCLUSIVE MODE")         # what saving an order takes anyway; stops no other order
+    db().execute("SELECT 1 FROM products ORDER BY id FOR KEY SHARE")
+
 def save_lines(oid, lines):
     with db().cursor() as cur:
         cur.executemany(
-            "INSERT INTO order_items (order_id, product_id, product_name, unit_price, qty) "
-            "VALUES (%s,%s,%s,%s,%s)",
-            [(oid, ln["product_id"], ln["product_name"], ln["unit_price"], ln["qty"]) for ln in lines])
+            "INSERT INTO order_items (order_id, product_id, product_name, unit_price, unit_cost, qty) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            [(oid, ln["product_id"], ln["product_name"], ln["unit_price"], ln["unit_cost"], ln["qty"]) for ln in lines])
 
 def fingerprint(o, lines):
     """Short code for what an order says, to notice that someone else changed it. The status has its own check."""
@@ -926,6 +937,7 @@ def order_status(oid):
 @admin_required
 def order_new():
     if request.method == "POST":
+        hold_products()
         d, errors = form_order()
         # Sending the same form again (slow or lost connection) must not add a second order.
         form_id = request.form.get("form_id", "")
@@ -974,6 +986,7 @@ def order_edit(oid):
     if request.method == "GET":
         o, lines = get_order(oid)
         return locked(o) or show_form(o, lines, o, lines, seen=fingerprint(o, lines), status_was=o["status"])
+    hold_products()
     o, lines = get_order(oid, lock=True)
     d, errors = form_order(o, lines)
     # The very form that marked it as delivered may come twice: then it is saved already, below.
@@ -1041,23 +1054,47 @@ def order_restore(oid):
     return redirect(url_for("order_detail", oid=oid))
 
 # ---------- products ----------
-PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", price_word)]
+PRODUCT_FIELDS = [("name", "Name", plain), ("price", "Price", price_word), ("cost", "Cost", plain)]
+
+def cost_said(p):
+    """The product with its cost as text: for the log, empty (not known) and 0 are not the same."""
+    return {**p, "cost": "" if p["cost"] is None else peso(p["cost"])}
 
 def no_zero(name):
     """Giving something away is said in the order. A product that was free before that stays free until it gets a price."""
     return f"Price of {name} must be more than 0. To give it away, tick Free in the order."
 
-def clean_product(name, raw_price, errors):
+def clean_product(name, raw_price, raw_cost, errors):
+    """(name, price, cost). A cost may be left empty: None, not known yet."""
     name = " ".join(name.split())
     if not 1 <= len(name) <= 60:
         errors.append("Product name is required (max 60 characters).")
     elif not has_letter(name):
         errors.append(f"Product name {name} must have at least one letter.")
-    return name, parse_amount(raw_price.strip(), f"Price of {name[:60] or 'the product'}", errors)
+    label, raw_cost = name[:60] or "the product", raw_cost.strip()
+    return (name, parse_amount(raw_price.strip(), f"Price of {label}", errors),
+            parse_amount(raw_cost, f"Cost of {label}", errors) if raw_cost else None)
 
 def product_code(p):
     """Short code for what a product says, to notice that someone else changed it (as fingerprint() for orders)."""
-    return hashlib.sha256(repr((p["name"], f"{p['price']:.2f}")).encode()).hexdigest()[:16]
+    said = (p["name"], f"{p['price']:.2f}")
+    if p["cost"] is not None:           # without one: the same code as before there were costs
+        said += (f"{p['cost']:.2f}",)
+    return hashlib.sha256(repr(said).encode()).hexdigest()[:16]
+
+def cost_of_past_orders(pid, before, cost, correct):
+    """Notes the cost on lines of orders already made: those without one, or all of them to correct a mistake.
+    before = the product's cost until now: what a line without one had, if there was any.
+    Returns what to say about it in the log."""
+    if before is not None and not correct:
+        cost = before
+    had = db().execute("SELECT DISTINCT order_id, unit_cost FROM order_items WHERE product_id = %s "
+                       "AND unit_cost IS DISTINCT FROM %s AND (unit_cost IS NULL OR %s)", (pid, cost, correct)).fetchall()
+    if not had:
+        return []
+    db().execute("UPDATE order_items SET unit_cost = %s WHERE product_id = %s AND (unit_cost IS NULL OR %s)", (cost, pid, correct))
+    n, was = len({r["order_id"] for r in had}), sorted({r["unit_cost"] for r in had if r["unit_cost"] is not None})
+    return [f"Cost in {n:,} order{'' if n == 1 else 's'} already made: {', '.join(map(peso, was)) or 'empty'} → {peso(cost)}"]
 
 def products_page(errors=(), new=None, rows=None, status=400):
     """new / rows = what was typed, shown again after an error."""
@@ -1075,8 +1112,9 @@ def products_page(errors=(), new=None, rows=None, status=400):
                             "ORDER BY lower(name) LIMIT %s OFFSET %s",
                             (PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
         rows = [{**p, "was": product_code(p)} for p in rows]
-    free = {str(p["id"]) for p in db().execute("SELECT id FROM products WHERE price = 0")}     # saved so, whatever was typed
-    return (render_template("products.html", products=rows, free=free, new=new or {}, unsaved=typed, page=page, last=last,
+    saved = db().execute("SELECT id, price, cost FROM products").fetchall()                   # saved so, whatever was typed
+    free, costed = {str(p["id"]) for p in saved if not p["price"]}, {str(p["id"]) for p in saved if p["cost"] is not None}
+    return (render_template("products.html", products=rows, free=free, costed=costed, new=new or {}, unsaved=typed, page=page, last=last,
                             gone=gone, gone_page=gone_page, gone_last=gone_last),
             status if errors else 200)
 
@@ -1087,13 +1125,13 @@ def products():
     if request.method == "GET":
         return products_page()
     errors = []
-    name, price = clean_product(request.form.get("name", ""), request.form.get("price", ""), errors)
+    name, price, cost = clean_product(*(request.form.get(k, "") for k in ("name", "price", "cost")), errors)
     if price == 0:
         errors.append(no_zero(name[:60] or "the product"))
     if not errors:
         try:
-            row = db().execute("INSERT INTO products (name, price) VALUES (%s, %s) RETURNING id", (name, price)).fetchone()
-            log("created", "product", row["id"], name, [f"Price: {price_word(price)}"])
+            row = db().execute("INSERT INTO products (name, price, cost) VALUES (%s, %s, %s) RETURNING id", (name, price, cost)).fetchone()
+            log("created", "product", row["id"], name, filled_in(cost_said({"price": price, "cost": cost}), PRODUCT_FIELDS))
             db().commit()
         except psycopg.errors.UniqueViolation:
             db().rollback()
@@ -1111,37 +1149,46 @@ def products():
 def products_save():
     """Save every product on the page at once: all of them, or none if one is wrong."""
     f = request.form
-    typed = [{"id": i, "name": n, "price": p, "was": w} for i, n, p, w in
-             zip_longest(f.getlist("id"), f.getlist("name"), f.getlist("price"), f.getlist("was"), fillvalue="")]
+    typed = [{"id": i, "name": n, "price": p, "cost": c, "was": w, "past": i in f.getlist("past")} for i, n, p, c, w in
+             zip_longest(*(f.getlist(k) for k in ("id", "name", "price", "cost", "was")), fillvalue="")]
     if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
         abort(400)
     errors, status = [], 400
-    clean = [(*clean_product(t["name"], t["price"], errors), int(t["id"])) for t in typed]
+    clean = [(*clean_product(t["name"], t["price"], t["cost"], errors), int(t["id"])) for t in typed]
     if not errors:
         try:
             saved = {p["id"]: p for p in db().execute(
                 "SELECT * FROM products WHERE id = ANY(%s) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
-                ([row[2] for row in clean],))}
-            for t, (name, price, pid) in zip(typed, clean, strict=True):
-                now = {"name": name, "price": price}
-                if t["was"] == product_code(now):              # not touched here: keep what others made of it
+                ([row[3] for row in clean],))}
+            for t, (name, price, cost, pid) in zip(typed, clean, strict=True):
+                now = {"name": name, "price": price, "cost": cost}
+                if t["was"] == product_code(now) and not t["past"]:        # not touched here: keep what others made of it
                     if p := saved.get(pid):
-                        t.update(name=p["name"], price=p["price"], was=product_code(p))
+                        t.update(name=p["name"], price=p["price"], cost=p["cost"], was=product_code(p))
                     continue
                 if pid not in saved:
                     abort(404)
                 p = saved[pid]
+                if "cost" not in f:                            # a page opened before there were costs
+                    now["cost"] = t["cost"] = p["cost"]
                 if t["was"] and product_code(p) not in (t["was"], product_code(now)):
                     t["was"], status = product_code(p), 409
                     errors.append(f"Not saved: someone else changed {p['name']} while you had this page open. It is now "
-                                  f"{price_word(p['price'])}. What you typed is "
+                                  f"{price_word(p['price'])}{'' if p['cost'] is None else ', cost ' + peso(p['cost'])}. What you typed is "
                                   "still here. Saving again replaces their change.")
                     continue
                 if not price and p["price"]:
                     errors.append(no_zero(name))
                     continue
-                if changes := before_after(saved[pid], now, PRODUCT_FIELDS):
-                    db().execute("UPDATE products SET name=%s, price=%s WHERE id=%s", (name, price, pid))
+                if now["cost"] is None and p["cost"] is not None:
+                    errors.append(f"Type the cost of {name}, or 0 if it costs nothing.")
+                    continue
+                changes = before_after(cost_said(p), cost_said(now), PRODUCT_FIELDS)
+                if changes:
+                    db().execute("UPDATE products SET name=%s, price=%s, cost=%s WHERE id=%s", (name, price, now["cost"], pid))
+                if now["cost"] is not None:
+                    changes += cost_of_past_orders(pid, p["cost"], now["cost"], t["past"])
+                if changes:
                     log("changed", "product", pid, name, changes)
                     saved[pid] = now
             if errors:
@@ -1205,18 +1252,23 @@ def plot(points, thick):
 @login_required
 @admin_required
 def analytics():
-    """Sales = product price, by delivery date. Only delivered orders count."""
+    """Gross = product price, net = gross minus product cost, by delivery date. Only delivered orders count."""
     year, month, prev, nxt = asked_month()
     this_month = f"{year:04d}-{month:02d}-%"
-    sales = ("SELECT left(order_date, %s) AS period, COALESCE(SUM(total), 0) AS sales, count(*) AS orders FROM orders "
-             "WHERE order_date LIKE %s AND deleted_at IS NULL AND status = 'delivered' GROUP BY 1 ORDER BY 1")
+    # The cost is added up per order first: joining the lines themselves would count an order's total once per line.
+    sales = ("SELECT left(o.order_date, %s) AS period, COALESCE(SUM(o.total), 0) AS sales, SUM(c.cost) AS cost, "
+             "COALESCE(SUM(o.total), 0) - SUM(c.cost) AS net, count(*) AS orders FROM orders o CROSS JOIN LATERAL "
+             "(SELECT COALESCE(SUM(i.qty * COALESCE(i.unit_cost, p.cost)), 0) AS cost "
+             "FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = o.id) c "
+             "WHERE o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' GROUP BY 1 ORDER BY 1")
+    none = {"sales": Decimal(0), "cost": Decimal(0), "net": Decimal(0), "orders": 0}
     daily = db().execute(sales, (10, this_month)).fetchall()
     found = {r["period"]: r for r in db().execute(sales, (7, f"{year:04d}-%")).fetchall()}
     monthly = [{"month": m, "name": calendar.month_name[m],
-                **found.get(f"{year:04d}-{m:02d}", {"sales": Decimal(0), "orders": 0})} for m in range(1, 13)]
+                **found.get(f"{year:04d}-{m:02d}", none)} for m in range(1, 13)]
     def says(when, r):
         return f"{when}: {peso(r['sales'])}, {r['orders']:,} order{'' if r['orders'] == 1 else 's'}"
-    none, by_day = {"sales": Decimal(0), "orders": 0}, {r["period"]: r for r in daily}
+    by_day = {r["period"]: r for r in daily}
     dates = [f"{year:04d}-{month:02d}-{d:02d}" for d in range(1, calendar.monthrange(year, month)[1] + 1)]
     daily_plot = plot([(d if d == 1 or d % 5 == 0 else "", says(mdy(iso), r), r["sales"]) for d, iso in
                        enumerate(dates, 1) for r in [by_day.get(iso, none)]], .7)
@@ -1233,6 +1285,12 @@ def analytics():
         "FROM orders o JOIN order_items i ON i.order_id = o.id "
         "WHERE i.unit_price = 0 AND o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
         "GROUP BY o.id ORDER BY o.order_date, o.id", (this_month,)).fetchall()
+    # What makes the net too high: products without a cost, and orders from before there were products (name is empty).
+    no_cost = db().execute(
+        "SELECT p.name, p.deleted_at, bool_or(o.order_date LIKE %s) AS this_month "
+        "FROM orders o LEFT JOIN order_items i ON i.order_id = o.id LEFT JOIN products p ON p.id = i.product_id "
+        "WHERE COALESCE(i.unit_cost, p.cost) IS NULL AND o.order_date LIKE %s AND o.deleted_at IS NULL AND o.status = 'delivered' "
+        "GROUP BY p.id ORDER BY lower(p.name)", (this_month, f"{year:04d}-%")).fetchall()
     size = 10           # three lists on this page, so each has its own page number: ?top=, ?free= and ?days=
     top, top_last = page_of(len(products), "top", size)
     given, given_last = page_of(len(free), "free", size)
@@ -1244,7 +1302,8 @@ def analytics():
                            pages={"year": year, "month": month, "top": top, "free": given, "days": days},
                            top=top, top_last=top_last, days=days, days_last=days_last,
                            daily_plot=daily_plot, monthly_plot=monthly_plot,
-                           month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly))
+                           month_sales=monthly[month - 1], year_sales=sum(m["sales"] for m in monthly),
+                           year_net=sum(m["net"] for m in monthly), no_cost=no_cost)
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)   # local dev only

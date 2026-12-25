@@ -237,7 +237,8 @@ def test_new_order_sent_twice_at_once_is_added_once(app, admin):
     assert codes == [302] * 8 and len(rows(app)) == 1
 
 
-def test_saving_while_the_app_starts_elsewhere(app, admin):
+@pytest.mark.parametrize("what", ["edit", "new", "cost"])
+def test_saving_while_the_app_starts_elsewhere(app, admin, what):
     """A cold start runs SCHEMA (once per version); it must never block an edit for good (it did: a deadlock)."""
     import threading
     admin.post("/orders/new", data=ORDER)
@@ -253,7 +254,9 @@ def test_saving_while_the_app_starts_elsewhere(app, admin):
     app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
     t = threading.Thread(target=starts); t.start()
     try:
-        codes = {admin.post("/orders/1/edit", data=ORDER).status_code for _ in range(200)}
+        send = {"edit": lambda n: admin.post("/orders/1/edit", data=ORDER), "new": lambda n: admin.post("/orders/new", data=ORDER),
+                "cost": lambda n: admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "300", "cost": str(n), "past": "1"})}[what]
+        codes = {send(n).status_code for n in range(200)}
     finally:
         stop.set(); t.join()
     assert codes == {302} and errors == []
@@ -1291,10 +1294,10 @@ def test_analytics_adds_up(app, admin):
     html = admin.get("/analytics?year=2026&month=12").get_data(as_text=True)
     t = _stats(html)
     assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
-    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00"]]
+    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱1,200.21", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00", "₱1,000.00"]]     # no costs yet: net = gross
     months = {r[0]: r[1:] for r in t["Sales by month, 2026"]}
-    assert len(months) == 12 and months["December"] == ["3", "₱2,200.21"]
-    assert months["November"] == ["1", "₱50.00"] and months["January"] == ["0", "₱0.00"]
+    assert len(months) == 12 and months["December"] == ["3", "₱2,200.21", "₱2,200.21"]
+    assert months["November"] == ["1", "₱50.00", "₱50.00"] and months["January"] == ["0", "₱0.00", "₱0.00"]
     assert "<dd>₱2,250.21</dd>" in html                                    # the year
 
 
@@ -1318,7 +1321,7 @@ def test_analytics_lists_orders_with_free_products(app, admin):
     assert t["Orders with free products, December"] == [["12/05/2026", "Ana", "2 × Gulaman"],
                                                         ["12/09/2026", "Zoe", "1 × Gulaman, 1,200 × Cups FREE"]]
     assert '<a href="/orders/1">Zoe</a>' in html
-    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱300.00"], ["12/09/2026", "1", "₱3,000.00"]]
+    assert t["Sales by day, December"] == [["12/05/2026", "2", "₱300.00", "₱300.00"], ["12/09/2026", "1", "₱3,000.00", "₱3,000.00"]]
     # its own pages, and the other lists keep theirs
     for n in range(11):
         _add(admin, **plain, customer_name=f"C{n:02}", order_date="2026-12-20", price="0")
@@ -1337,7 +1340,7 @@ def test_sales_are_the_price_of_the_products(app, admin):
         _add(admin, order_date="2026-12-05")
     _deliver(app)
     html = admin.get("/analytics?year=2026&month=12").text
-    assert _stats(html)["Sales by day, December"] == [["12/05/2026", "3", "₱1,800.00"]] and html.count("<dd>₱1,800.00</dd>") == 2
+    assert _stats(html)["Sales by day, December"] == [["12/05/2026", "3", "₱1,800.00", "₱1,800.00"]] and html.count("<dd>₱1,800.00</dd>") == 4
     assert "12/05/2026: ₱1,800.00, 3 orders" in html
     assert "/orders?from=2026-12-05&amp;to=2026-12-05&amp;status=delivered" in html      # the day opens what was counted
 
@@ -1350,7 +1353,7 @@ def test_analytics_empty_month_and_orders_from_before_products(app, admin):
                     "('Old', '2026-12-05', 'x', 900, 'delivered'), ('No price', '2026-12-06', 'x', NULL, 'delivered'), "
                     "('No status', '2026-12-07', 'x', 5, NULL)")
     t = _stats(admin.get("/analytics?year=2026&month=12").get_data(as_text=True))
-    assert t["Sales by day, December"] == [["12/05/2026", "1", "₱900.00"], ["12/06/2026", "1", "₱0.00"]]
+    assert t["Sales by day, December"] == [["12/05/2026", "1", "₱900.00", "₱900.00"], ["12/06/2026", "1", "₱0.00", "₱0.00"]]
 
 
 def test_analytics_lists_have_pages(app, admin):

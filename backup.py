@@ -21,10 +21,10 @@ from psycopg.rows import dict_row
 
 # In restore order: order_items points at the other two. orders.form_id is left out: it only matters while saving.
 TABLES = {
-    "products": ["id", "name", "price", "active", "deleted_at"],
+    "products": ["id", "name", "price", "cost", "active", "deleted_at"],
     "orders": ["id", "customer_name", "contact", "address", "order_date", "order_time", "items", "total",
                "discount", "delivery_fee", "down_payment", "note", "cancel_reason", "status", "created_at", "deleted_at"],
-    "order_items": ["id", "order_id", "product_id", "product_name", "unit_price", "qty"],
+    "order_items": ["id", "order_id", "product_id", "product_name", "unit_price", "unit_cost", "qty"],
     "accounts": ["id", "username", "role", "pw_hash", "active", "mark", "created_at"],
     "activity": ["id", "at", "who", "action", "kind", "ref", "name", "changes"],
 }

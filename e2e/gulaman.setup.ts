@@ -18,10 +18,11 @@ setup("log in and seed orders", async ({ browser }) => {
       customer_name: "Carla Dizon-Villanueva de los Santos", contact: "0917 812 3456", address: "Very long address line ".repeat(12),
       order_date: "2027-01-22", delivery_fee: "250.50", down_payment: "11050.50", note: "Paid in full" } },
   ];
-  for (const [name, price] of [["Gulaman", "300"], ["Leche flan", "600"], ["Sago (summer only)", "80"]]) {
+  for (const [name, price, cost] of [["Gulaman", "300", "180"], ["Leche flan", "600", "400.50"], ["Sago (summer only)", "80", ""]]) {
     await admin.goto("/products");
     await admin.locator('form:has-text("New product") [name="name"]').fill(name);
     await admin.locator('form:has-text("New product") [name="price"]').fill(price);
+    await admin.locator('form:has-text("New product") [name="cost"]').fill(cost);
     await admin.click('button:has-text("Add product")');
     await expect(admin.locator("body")).toContainText(`${name} added.`);
   }

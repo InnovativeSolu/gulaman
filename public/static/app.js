@@ -158,6 +158,10 @@ function contents(form) { return new URLSearchParams(new FormData(form)).toStrin
   });
   if (!list) return;
   watch(add, list, "Add the new product without saving the rest?", "Your product changes below are not saved yet. They will be lost.", "Add and lose changes");
+  list.addEventListener("submit", function (e) {
+    var names = Array.from(list.querySelectorAll('[name="past"]:checked'), function (tick) { return tick.closest(".item").getAttribute("aria-label"); });
+    if (names.length) sure(e, "Change the cost in orders already made?", "Every order with " + names.join(", ") + " gets the cost on this page, also if it had another one. The net of past months changes, and you can't undo this.", "Change them");
+  });
   watch(list, add, "Save without adding the new product?", "The new product above is not added yet. What you typed will be lost.", "Save and lose it");
 })();
 
@@ -201,7 +205,7 @@ function lockPrice(box, on) {
 // Said when leaving the box, or on saving. Convenience only; the server checks everything again.
 var EMPTY = {
   customer_name: "Type the customer's name.", contact: "Type the contact number.", order_date: "Choose a date.",
-  product_id: "Choose a product.", qty: "Type how many.", price: "Type a price, or tick Free.",
+  product_id: "Choose a product.", qty: "Type how many.", price: "Type a price, or tick Free.", cost: "Type the cost, or 0 if it costs nothing.",
   delivery_fee: "Type the delivery fee, or 0 if it's free.", down_payment: "Type the down payment, or 0 if there is none yet.",
   name: "Type the product's name.", username: "Type the username.", password: "Type the password.", cancel_reason: "Type the reason."
 };

@@ -4,19 +4,27 @@
 <h1>Products</h1>
 <form method="post" action="{{ url_for('products') }}" class="card product"{{ ' data-unsaved' if new }}>
   <label>New product <input name="name" maxlength="60" value="{{ new.get('name', '') }}" required></label>
-  <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ new.get('price', '') }}" required></label>
+  <div class="money">
+    <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ new.get('price', '') }}" required></label>
+    <label>Cost ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="cost" value="{{ new.get('cost', '') }}"></label>
+  </div>
   <button type="submit">Add product</button>
 </form>
 {% if products %}
-<p class="muted">A new price applies to new orders only. Delete a product to take it off the order form.{% if last > 1 %} Save before going to another page.{% endif %}</p>
+<p class="muted">Cost is what one costs you to make or buy. Analytics takes it off the sales to get the net. Leave it empty if you don't know it yet: the first cost you type also counts for orders already made. After that, a new price or cost applies to new orders only. Delete a product to take it off the order form.{% if last > 1 %} Save before going to another page.{% endif %}</p>
 <form method="post" action="{{ url_for('products_save', page=page if page > 1 else None) }}" class="products"{{ ' data-unsaved' if unsaved }}>
   {% for p in products %}
   <div class="card product item" role="group" aria-label="{{ p['name'] }}">
     <input type="hidden" name="id" value="{{ p['id'] }}">
     <input type="hidden" name="was" value="{{ p['was'] }}">
     <label>Name <input name="name" maxlength="60" value="{{ p['name'] }}" required></label>
-    <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ p['price'] }}"{{ ' data-was-free' if p['id']|string in free }} required></label>
+    <div class="money">
+      <label>Price ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="price" value="{{ p['price'] }}"{{ ' data-was-free' if p['id']|string in free }} required></label>
+      <label>Cost ₱ <input type="number" inputmode="decimal" step="0.01" min="0" max="10000000" name="cost" value="{{ p['cost'] if p['cost'] is not none }}"{{ ' required' if p['id']|string in costed }}></label>
+    </div>
     <button type="submit" class="btn danger" form="delete-{{ p['id'] }}" aria-label="Delete {{ p['name'] }}">Delete</button>
+    {# the first cost counts for them by itself #}
+    {% if p['id']|string in costed %}<label class="check"><input type="checkbox" name="past" value="{{ p['id'] }}"{{ ' checked' if p['past'] }}> Use this cost in orders already made too</label>{% endif %}
   </div>
   {% endfor %}
   <button type="submit">Save changes</button>
