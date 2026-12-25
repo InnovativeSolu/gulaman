@@ -359,7 +359,9 @@ h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
 .byday[open] .closed,.byday:not([open]) .opened,.filterpanel:has(.byday[open]) .choose{display:none}
 .filterpanel:has(.byday[open]) .byday{margin:0;border:0}
 #period{padding:16px}
-#period .numbers div:first-child{flex:0 0 100%;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#period .numbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 8px}
+@media (min-width:680px){#period .numbers{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#period .numbers div:first-child{grid-column:1/-1;padding-bottom:12px;border-bottom:1px solid var(--line)}
 #period .numbers div:first-child dd{font-size:2rem;line-height:1.2;letter-spacing:-.02em}
 /* lists that open with a tap */
 .lists{margin-top:16px;border-bottom:1px solid var(--line)}
@@ -405,5 +407,5 @@ h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
 .on>.column{fill:var(--soft)}
 .mark{fill:var(--accent);pointer-events:none}
 @media (min-width:480px){.quick{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media (max-width:359px){.datebar>.filterbox>summary{font-size:1rem}}
+@media (max-width:359px){.datebar>.filterbox>summary{font-size:1rem}#period .numbers div:not(:first-child) dd{font-size:.9375rem}}
 @media (max-width:600px){.plot text{font-size:.6875rem}.plot tspan{display:none}}

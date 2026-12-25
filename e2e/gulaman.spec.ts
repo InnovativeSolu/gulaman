@@ -594,8 +594,8 @@ test.describe("admin", () => {
     sql(`INSERT INTO orders (customer_name, order_date, items, total, status) VALUES ('${old}', '2024-03-15', 'x', 700, 'delivered')`);
     try {
       await page.goto("/analytics?year=2027&month=1");
-      await expect(page.locator("#period dt")).toHaveText(["Gross", "Net", "Product cost", "Orders"]);
-      await expect(sums).toHaveText(["₱11,050.50", "₱3,841.50", "₱7,209", "1"]);                  // 18 × 600 + 250.50 delivery, minus 18 × 400.50
+      await expect(page.locator("#period dt")).toHaveText(["Gross", "Net", "Product cost", "Orders", "Delivery fee"]);
+      await expect(sums).toHaveText(["₱10,800", "₱3,591", "₱7,209", "1", "₱250.50"]);                  // 18 × 600, minus 18 × 400.50; the fee is only shown
       const all = await overall.allTextContents();
       await button.click();                                                                       // 1
       await expect(year).toHaveCount(1);
@@ -633,7 +633,7 @@ test.describe("admin", () => {
       await page.getByRole("button", { name: "Apply" }).click();
       await expect(page).toHaveURL(/from=2027-01-22&to=2027-02-03$/);
       await expect(name).toHaveText("01/22/2027 – 02/03/2027");
-      await expect(sums).toHaveText(["₱11,050.50", "₱3,841.50", "₱7,209", "1"]);
+      await expect(sums).toHaveText(["₱10,800", "₱3,591", "₱7,209", "1", "₱250.50"]);
       await expect(overall).toHaveText(all);                                                       // the dates leave these alone
       await expect(page.locator(".plot g")).toHaveCount(13);
       // here, while the order of 2024 is there: the years on offer then don't depend on today
@@ -718,7 +718,7 @@ test.describe("admin", () => {
     await page.mouse.move(...await at(8));
     await expect(says).toHaveText("01/08/2027: ₱0.00, 0 orders");                        // two orders, not delivered yet
     await page.mouse.move(...await at(22));
-    await expect(says).toHaveText("01/22/2027: ₱11,050.50, 1 order");
+    await expect(says).toHaveText("01/22/2027: ₱10,800.00, 1 order");
     await expect(plot.locator("g.on")).toHaveCount(1);
     const mark = (await plot.locator("g.on .mark").boundingBox())!, [x] = await at(22);
     expect(Math.abs(mark.x + mark.width / 2 - x)).toBeLessThan(2);                       // the bar is where one points
@@ -775,7 +775,7 @@ test.describe("admin", () => {
       if (path === "/orders" || path.startsWith("/analytics?from")) await page.locator(".filterbox > summary").click();
       await page.locator("details.stats:not([open]) > summary").evaluateAll((e) => e.forEach((s) => (s as HTMLElement).click()));
       await expect(page.locator("main")).toBeVisible();
-      await page.locator(".money-table td:not(:nth-child(2)), .numbers div:not(:last-child) dd").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
+      await page.locator(".money-table td:not(:nth-child(2)), #overall div:not(:last-child) dd, #period dd").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
       await fits(page, path);
     }
     await page.goto("/orders?q=Ana");

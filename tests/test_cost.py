@@ -57,11 +57,11 @@ def test_net_is_gross_minus_cost(app, admin):
     deliver(app)
     order(admin, customer_name="Not delivered yet", qty="5")
     t, html = tiles(admin)
-    assert t == {"Gross": "₱1,360", "Net": "₱608.50", "Product cost": "₱751.50", "Orders": "2"}      # with 2 × 50 delivery
-    assert _stats(html)["Day by day"] == [["12/05/2026", "2", "₱1,360.00", "₱608.50"]]
+    assert t == {"Gross": "₱1,260", "Net": "₱508.50", "Product cost": "₱751.50", "Orders": "2", "Delivery fee": "₱100"}      # only shown
+    assert _stats(html)["Day by day"] == [["12/05/2026", "2", "₱1,260.00", "₱508.50"]]
     t, html = tiles(admin, "from=2026-01-01&to=2026-12-31")
-    assert t == {"Gross": "₱1,710", "Net": "₱778", "Product cost": "₱932", "Orders": "3"}
-    assert _stats(html)["Month by month"][10:] == [["Nov 2026", "1", "₱350.00", "₱169.50"], ["Dec 2026", "2", "₱1,360.00", "₱608.50"]]
+    assert t == {"Gross": "₱1,560", "Net": "₱628", "Product cost": "₱932", "Orders": "3", "Delivery fee": "₱150"}
+    assert _stats(html)["Month by month"][10:] == [["Nov 2026", "1", "₱300.00", "₱119.50"], ["Dec 2026", "2", "₱1,260.00", "₱508.50"]]
     assert 'id="no-cost"' not in html
 
 
@@ -79,14 +79,14 @@ def test_an_order_keeps_the_cost_of_when_it_was_made(app, admin):
 def test_the_first_cost_also_counts_for_orders_already_made(app, admin):
     order(admin); order(admin); deliver(app)
     t, html = tiles(admin)
-    assert (t["Product cost"], t["Net"]) == ("₱0", "₱1,300")
+    assert (t["Product cost"], t["Net"]) == ("₱0", "₱1,200")
     note = re.search(r'id="no-cost">(.*?)</p>', html, re.DOTALL)[1]
     assert "The net, overall and for December 2026, is too high." in note and "Gulaman" in note
     before = [{**o} for o in rows(app)]
     save(admin, "100")
     assert last_log(app) == ("changed", "Gulaman", "Cost: empty → ₱100.00\nCost in 2 orders already made: empty → ₱100.00")
     t, html = tiles(admin)
-    assert (t["Product cost"], t["Net"]) == ("₱400", "₱900") and 'id="no-cost"' not in html
+    assert (t["Product cost"], t["Net"]) == ("₱400", "₱800") and 'id="no-cost"' not in html
     assert rows(app) == before                                                # the orders themselves are as they were
 
 

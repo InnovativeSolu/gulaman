@@ -1312,21 +1312,21 @@ def asked_period():
 @login_required
 @admin_required
 def analytics():
-    """Gross = product price + delivery fee, net = gross minus product cost, by delivery date. Only delivered orders
-    count. First everything so far, then the asked period; all the lists are about that period."""
+    """Gross = product price, net = gross minus product cost, by delivery date. The delivery fee is in neither: it is only
+    shown. Only delivered orders count. First everything so far, then the asked period; all the lists are about that period."""
     (period, wrong), today = asked_period(), local_today()
     days = tuple(period.args.values())
     def sales(width, when="", args=()):
         """One row per day (width 10), per month (7) or for everything (0). when = fixed text only.
         The cost is added up per order first: joining the lines themselves would count an order's total once per line."""
         return db().execute(
-            "SELECT left(o.order_date, %s) AS period, SUM(o.gross) AS sales, SUM(c.cost) AS cost, "  # nosec B608
-            "SUM(o.gross) - SUM(c.cost) AS net, count(*) AS orders "
-            "FROM (SELECT *, COALESCE(total, 0) + COALESCE(delivery_fee, 0) AS gross FROM orders) o CROSS JOIN LATERAL "
+            "SELECT left(o.order_date, %s) AS period, COALESCE(SUM(o.total), 0) AS sales, SUM(c.cost) AS cost, "  # nosec B608
+            "COALESCE(SUM(o.total), 0) - SUM(c.cost) AS net, count(*) AS orders, COALESCE(SUM(o.delivery_fee), 0) AS fee "
+            "FROM orders o CROSS JOIN LATERAL "
             "(SELECT COALESCE(SUM(i.qty * COALESCE(i.unit_cost, p.cost)), 0) AS cost "
             "FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = o.id) c "
             "WHERE o.deleted_at IS NULL AND o.status = 'delivered'" + when + " GROUP BY 1 ORDER BY 1", (width, *args)).fetchall()
-    none = {"sales": Decimal(0), "cost": Decimal(0), "net": Decimal(0), "orders": 0}
+    none = {"sales": Decimal(0), "cost": Decimal(0), "net": Decimal(0), "orders": 0, "fee": Decimal(0)}
     dates = [period.start + datetime.timedelta(days=n) for n in range((period.end - period.start).days + 1)]
     by_day = len(dates) <= 62           # longer: a bar and a row per month
     sold = sales(10 if by_day else 7, " AND o.order_date BETWEEN %s AND %s", days)

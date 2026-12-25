@@ -66,6 +66,7 @@
     {{ number('Net', chosen['net']|short_peso) }}
     {{ number('Product cost', chosen['cost']|short_peso) }}
     {{ number('Orders', '{:,}'.format(chosen['orders'])) }}
+    {{ number('Delivery fee', chosen['fee']|short_peso) }}
   </dl>
   {% if bars %}{{ bar_plot(('Daily' if by_day else 'Monthly') ~ ' gross, ' ~ period.name, bars) }}{% endif %}
 </section>
@@ -112,7 +113,7 @@
   {% else %}<p class="muted">No free products delivered.</p>{% endif %}
 {% endcall %}
 {% call list('counted', 'How this is counted') %}
-  <p class="muted">Only delivered orders count, by delivery date. Gross is the price of the products plus the delivery fees. Net is gross minus the cost of the products; other expenses are not in it.</p>
+  <p class="muted">Only delivered orders count, by delivery date. Gross is the price of the products. Net is gross minus the cost of the products; other expenses are not in it. The delivery fee is only shown to keep track of it: it is not in the gross or the net.</p>
 {% endcall %}
 </div>
 {% endblock %}
