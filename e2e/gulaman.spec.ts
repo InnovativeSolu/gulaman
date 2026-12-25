@@ -580,54 +580,95 @@ test.describe("admin", () => {
     await page.goto("/analytics?year=2027&month=2");
     await page.getByRole("link", { name: "Previous month" }).click();
     await expect(page.locator("#period-name")).toHaveText("January 2027");
+    await page.locator("#days > summary").click();
     await page.getByRole("link", { name: "01/22/2027" }).click();
     await expect(page.locator("[data-order] a")).toHaveText(["Carla Dizon-Villanueva de los Santos"]);
     await expect(page.locator(".shown")).toHaveText("Showing: 01/22/2027 · Delivered");
   });
 
-  test("analytics: overall on top, and a day, a month, a year or picked dates below it", async ({ page }, info) => {
-    const name = page.locator("#period-name"), sums = page.locator("#period .tiles dd"), overall = page.locator("#overall .tiles dd");
-    const unit = (u: string) => page.locator(".units").getByRole("link", { name: u, exact: true });
-    const dates = page.locator(".units summary"), day = (d: string) => page.locator(".days").getByRole("button", { name: d, exact: true });
-    await page.goto("/analytics?year=2027&month=1");
-    await expect(page.locator("#period .tiles dt")).toHaveText(["Gross", "Net", "Product cost", "Delivered orders"]);
-    await expect(sums).toHaveText(["₱11,050.50", "₱3,841.50", "₱7,209.00", "1"]);                  // 18 × 600 + 250.50 delivery, minus 18 × 400.50
-    const all = await overall.allTextContents();
-    await unit("Year").click();
-    await expect(name).toHaveText("2027");
-    await expect(name).toBeInViewport();                                                          // lands at the numbers
-    await expect(unit("Year")).toHaveAttribute("aria-current", "true");
-    await expect(page.locator("#days tbody tr")).toHaveCount(12);
-    await page.getByRole("link", { name: "Jan 2027" }).click();
-    await expect(name).toHaveText("January 2027");
-    await page.goto("/analytics?year=2028&month=12");                                             // far from today: Day opens today when it can
-    await unit("Day").click();
-    await expect(name).toHaveText("12/01/2028");
-    await expect(sums.last()).toHaveText("0");
-    await page.getByRole("link", { name: "Previous day" }).click();
-    await expect(name).toHaveText("11/30/2028");
-    await page.goto("/analytics?year=2027&month=1");
-    await dates.click();
-    await expect(page.locator(".days .picked")).toHaveText(["1", "31"]);                           // opens on what is shown
-    await expect(page.getByRole("button", { name: "Any day" })).toBeHidden();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Apply" })).toBeHidden();
-    await dates.click();
-    await day("January 22, 2027").click();
-    await page.getByRole("button", { name: "Next month" }).last().click();
-    await day("February 3, 2027").click();
-    await checkPage(page, info, "admin-analytics-dates-open", { fullPage: false });
-    await page.getByRole("button", { name: "Apply" }).click();
-    await expect(page).toHaveURL(/from=2027-01-22&to=2027-02-03#period$/);
-    await expect(name).toHaveText("01/22/2027 – 02/03/2027");
-    await expect(name).toBeInViewport();
-    await expect(sums).toHaveText(["₱11,050.50", "₱3,841.50", "₱7,209.00", "1"]);
-    await expect(overall).toHaveText(all);                                                        // the filter leaves these alone
-    await expect(page.locator(".plot g")).toHaveCount(13);
+  test("analytics: any month in 3 taps, shortcuts, a whole year, a day or picked dates", async ({ page }, info) => {
+    const name = page.locator("#period-name"), sums = page.locator("#period dd"), overall = page.locator("#overall dd");
+    const button = page.locator(".datebar .filterbox > summary"), panel = page.locator(".datebar .filterpanel"), year = panel.locator(".year:visible");
+    const day = (d: string) => page.locator(".days").getByRole("button", { name: d, exact: true });
+    const old = `Old ${info.project.name}`;
+    sql(`INSERT INTO orders (customer_name, order_date, items, total, status) VALUES ('${old}', '2024-03-15', 'x', 700, 'delivered')`);
+    try {
+      await page.goto("/analytics?year=2027&month=1");
+      await expect(page.locator("#period dt")).toHaveText(["Gross", "Net", "Product cost", "Orders"]);
+      await expect(sums).toHaveText(["₱11,050.50", "₱3,841.50", "₱7,209", "1"]);                  // 18 × 600 + 250.50 delivery, minus 18 × 400.50
+      const all = await overall.allTextContents();
+      await button.click();                                                                       // 1
+      await expect(year).toHaveCount(1);
+      await expect(year.getByRole("link", { name: "Jan" })).toHaveAttribute("aria-current", "true");
+      await year.getByRole("button", { name: "Previous year" }).click();                          // 2
+      await expect(year.getByRole("button", { name: "Previous year" })).toBeFocused();
+      await year.getByRole("link", { name: "Mar" }).click();                                      // 3
+      await expect(name).toHaveText("March 2026");
+      await button.click();
+      for (let n = 0; n < 2; n++) await year.getByRole("button", { name: "Previous year" }).click();
+      await expect(year.getByRole("button", { name: "Previous year" })).toBeDisabled();           // nothing was sold before 2024
+      await expect(year.getByRole("link", { name: "All of 2024" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(name).toHaveText("2024");
+      await expect(sums.first()).toHaveText("₱700");
+      await button.click();
+      await panel.getByRole("link", { name: "Today" }).click();
+      await expect(name).toContainText("Today, ");
+      await page.goto("/analytics?year=2027&month=1");
+      await button.click();
+      await panel.getByText("Pick a day or dates").click();
+      await expect(panel.locator(".choose")).toBeHidden();
+      await expect(page.locator(".days .picked")).toHaveText(["1", "31"]);                         // opens on what is shown
+      await expect(page.getByRole("button", { name: "Any day" })).toBeHidden();
+      await panel.getByText("← Months").click();
+      await expect(year).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(button).toBeFocused();
+      await button.click();
+      await panel.getByText("Pick a day or dates").click();
+      await day("January 22, 2027").click();
+      await page.locator(".rangehead").getByRole("button", { name: "Next month" }).click();
+      await day("February 3, 2027").click();
+      await page.getByRole("button", { name: "Apply" }).click();
+      await expect(page).toHaveURL(/from=2027-01-22&to=2027-02-03$/);
+      await expect(name).toHaveText("01/22/2027 – 02/03/2027");
+      await expect(sums).toHaveText(["₱11,050.50", "₱3,841.50", "₱7,209", "1"]);
+      await expect(overall).toHaveText(all);                                                       // the dates leave these alone
+      await expect(page.locator(".plot g")).toHaveCount(13);
+      // here, while the order of 2024 is there: the years on offer then don't depend on today
+      await page.goto("/analytics?year=2027&month=1");
+      await button.click();
+      await panel.locator(".quick a").first().evaluate((e) => e.parentElement!.querySelectorAll("a").forEach((a) => a.removeAttribute("aria-current")));   // which one is marked depends on today
+      await checkPage(page, info, "admin-analytics-months-open", { fullPage: false });
+    } finally {
+      tidyUp(old);
+    }
+    await page.goto("/analytics?from=2027-01-22&to=2027-02-03");
     await checkPage(page, info, "admin-analytics-dates");
-    await page.goto("/analytics?from=2027-02-03&to=2027-01-22#period");
+    await page.goto("/analytics?from=2027-02-03&to=2027-01-22");
     await expect(page.getByRole("alert")).toContainText("“From” is after “To”. Swap the two dates.");
     await expect(page.getByRole("alert")).toBeInViewport();
+  });
+
+  test("analytics without JavaScript: every year and the two date boxes are there", async ({ browser }, info) => {
+    const old = `Plain ${info.project.name}`;
+    sql(`INSERT INTO orders (customer_name, order_date, items, total, status) VALUES ('${old}', '2026-03-15', 'x', 700, 'delivered')`);
+    try {
+      const context = await browser.newContext({ storageState: AUTH.admin, javaScriptEnabled: false }), page = await context.newPage();
+      await page.goto("/analytics?year=2027&month=1");
+      await page.locator(".datebar .filterbox > summary").click();
+      await expect(page.getByRole("link", { name: "All of 2026" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "All of 2027" })).toBeVisible();
+      await page.getByText("Pick a day or dates").click();
+      await page.getByLabel("From").fill("2027-01-22");
+      await page.getByLabel("To").fill("2027-01-23");
+      await page.getByRole("button", { name: "Apply" }).click();
+      await expect(page.locator("#period-name")).toHaveText("01/22/2027 – 01/23/2027");
+      await context.close();
+    } finally {
+      tidyUp(old);
+    }
   });
 
   test("analytics: long lists have pages, and Next stays at the list", async ({ page }, info) => {
@@ -639,6 +680,7 @@ test.describe("admin", () => {
       deliver(name);
       await page.goto("/analytics?year=2027&month=4");
       const days = page.locator("#days"), rows = days.locator("tbody tr");
+      await days.locator("summary").click();
       await expect(rows).toHaveCount(10);
       await checkPage(page, info, "admin-analytics-paged");
       await days.getByRole("link", { name: /next/i }).click();
@@ -647,6 +689,12 @@ test.describe("admin", () => {
       await expect(days.getByRole("heading")).toBeInViewport();                        // not back at the top
       await expect(page.locator(".plot .mark").first()).toBeAttached();
       await expect(page.locator(".plot").first().locator(".mark")).toHaveCount(12);     // the plot shows every day
+      await page.locator(".datebar .filterbox > summary").click();                     // new dates: back at the top, at the new numbers
+      await page.getByText("Pick a day or dates").click();
+      await page.getByRole("button", { name: "Apply" }).click();
+      await expect(page).toHaveURL(/from=2027-04-01&to=2027-04-30$/);
+      await expect(page.locator("#period dd").first()).toBeInViewport();
+      await page.goBack();
       await days.getByRole("link", { name: /previous/i }).click();
       await expect(rows).toHaveCount(10);
     } finally {
@@ -658,7 +706,7 @@ test.describe("admin", () => {
     await page.goto("/analytics?year=2027&month=1");
     const plot = page.locator(".plot").first(), svg = plot.locator(".bars"), says = plot.locator(".says");
     await expect(page.locator(".plot")).toHaveCount(1);
-    const total = page.locator(".tiles dd").first();                                    // a big amount stays on one line
+    const total = page.locator("#period dd").first();                                    // a big amount stays on one line
     await total.evaluate(e => { e.textContent = "₱12,345,678.00"; });
     expect((await total.boundingBox())!.height).toBeLessThan(40);
     expect(await total.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);     // and inside its box
@@ -699,9 +747,14 @@ test.describe("admin", () => {
             if (e.matches("[type=date], [type=time]") && getComputedStyle(e).appearance !== "none") found.push(`${what} has the phone's own size`);
           }
           for (const t of document.querySelectorAll(".stats table"))
-            if (t.getBoundingClientRect().right > t.parentElement!.getBoundingClientRect().right - 12) found.push(`the table in ${t.parentElement!.id || "a card"} is too wide`);
-          for (const dd of document.querySelectorAll(".tiles dd")) if (dd.scrollWidth > dd.clientWidth + 1) found.push("an amount is wider than its box");
-          for (const a of document.querySelectorAll(".money-table th a, .units .btn")) {
+            if (t.getBoundingClientRect().right > t.parentElement!.getBoundingClientRect().right + 1) found.push(`the table in ${t.parentElement!.id || "a card"} is too wide`);
+          for (const svg of document.querySelectorAll(".bars")) {
+            const edge = getComputedStyle(svg).overflow === "visible" ? svg.closest(".card")! : svg;
+            for (const t of svg.querySelectorAll("text")) if (t.getBoundingClientRect().right > edge.getBoundingClientRect().right) found.push(`the label ${t.textContent} is cut off`);
+          }
+          for (const dd of document.querySelectorAll(".numbers dd")) if (dd.scrollWidth > dd.clientWidth + 1) found.push("an amount is wider than its box");
+          for (const a of document.querySelectorAll(".money-table th a, .quick a, .months a, #period-name")) {
+            if (!seen(a)) continue;                                  // in a closed panel
             const text = document.createRange();
             text.selectNodeContents(a);
             if (new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size > 1) found.push(`${a.textContent} is split`);
@@ -716,12 +769,13 @@ test.describe("admin", () => {
     await login.goto("/login");
     await fits(login, "login");
     await out.close();
-    for (const path of ["/calendar?day=2027-01-08", "/orders", "/orders/new", "/orders/1", "/orders/1/edit", "/products", "/analytics?year=2027&month=1", "/analytics?from=2026-12-15&to=2027-12-15",
+    for (const path of ["/calendar?day=2027-01-08", "/orders", "/orders/new", "/orders/1", "/orders/1/edit", "/products", "/analytics?year=2027&month=1", "/analytics?year=2027&month=4", "/analytics?from=2026-12-15&to=2027-12-15",
                         "/accounts", "/activity"]) {
       await page.goto(path);
       if (path === "/orders" || path.startsWith("/analytics?from")) await page.locator(".filterbox > summary").click();
+      await page.locator("details.stats:not([open]) > summary").evaluateAll((e) => e.forEach((s) => (s as HTMLElement).click()));
       await expect(page.locator("main")).toBeVisible();
-      await page.locator(".money-table td:not(:nth-child(2)), .tiles dd").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
+      await page.locator(".money-table td:not(:nth-child(2)), .numbers div:not(:last-child) dd").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
       await fits(page, path);
     }
     await page.goto("/orders?q=Ana");
@@ -749,7 +803,7 @@ test.describe("admin", () => {
   });
 
   test("product cost: the net says what is missing, the first cost fills it in, and a wrong one can be corrected", async ({ page }, info) => {
-    const name = `Halo ${info.project.name}`, tile = (t: string) => page.locator("#period .tiles .card", { hasText: t }).locator("dd");
+    const name = `Halo ${info.project.name}`, tile = (t: string) => page.locator("#period dl > div", { hasText: t }).locator("dd");
     const item = page.locator(".item", { has: page.locator(`[name="name"][value="${name}"]`) }), cost = item.getByLabel("Cost ₱");
     const past = item.getByRole("checkbox", { name: "Use this cost in orders already made too" });
     const month = "/analytics?year=2028&month=2", note = page.locator("#no-cost");
@@ -770,7 +824,7 @@ test.describe("admin", () => {
       await expect(page).toHaveURL(/calendar/);
       deliver(name);
       await page.goto(month);
-      await expect(tile("Net")).toHaveText("₱500.00");
+      await expect(tile("Net")).toHaveText("₱500");
       await expect(note).toContainText(`The net, overall and for February 2028, is too high. There is no cost yet for: ${name}.`);
       await page.waitForTimeout(3500);                                                       // it is no message that goes away
       await checkPage(page, info, "admin-analytics-no-cost");
@@ -784,13 +838,13 @@ test.describe("admin", () => {
       await save();
       await page.goto(month);
       await expect(note).toHaveCount(0);
-      await expect(tile("Product cost")).toHaveText("₱300.00");
-      await expect(tile("Net")).toHaveText("₱200.00");
+      await expect(tile("Product cost")).toHaveText("₱300");
+      await expect(tile("Net")).toHaveText("₱200");
       await page.goto("/products");
       await cost.fill("70");
       await save();
       await page.goto(month);
-      await expect(tile("Net")).toHaveText("₱200.00");                           // a new cost is for new orders
+      await expect(tile("Net")).toHaveText("₱200");                           // a new cost is for new orders
       await page.goto("/products");
       await past.check();
       const send = page.getByRole("button", { name: "Save changes" });
@@ -802,7 +856,7 @@ test.describe("admin", () => {
       await expect(page.locator(".toast")).toContainText("Products saved.");
       await expect(past).not.toBeChecked();
       await page.goto(month);
-      await expect(tile("Net")).toHaveText("₱150.00");
+      await expect(tile("Net")).toHaveText("₱150");
       await page.goto("/products");
       await cost.fill("");                                                                   // known once: 0 or more, not empty
       await page.getByRole("button", { name: "Save changes" }).click();

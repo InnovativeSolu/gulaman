@@ -496,6 +496,7 @@ def peso(v):
     except (TypeError, ValueError):
         return "₱0.00"
 app.jinja_env.filters["peso"] = peso
+app.jinja_env.filters["short_peso"] = lambda v: peso(v).removesuffix(".00")       # for big numbers side by side
 
 def price_word(v):
     """A product's price. 0 = given away."""
@@ -1368,17 +1369,27 @@ def analytics():
     row_page, row_last = page_of(len(rows), "days", row_size)
     beside = [Period.of(period.unit, d) for d in (period.start - datetime.timedelta(days=1), period.end + datetime.timedelta(days=1))
               ] if period.unit else []
-    here = today if period.start <= today <= period.end else period.start       # where Day, Month and Year go to
+    week, last_month = today - datetime.timedelta(days=6), today.replace(day=1) - datetime.timedelta(days=1)
+    quick = [("Today", Period(today, today)), ("Yesterday", Period.of("day", today - datetime.timedelta(days=1))),
+             ("Last 7 days", Period(week, today)), ("This month", Period.of("month", today)),
+             ("Last month", Period.of("month", last_month)), ("This year", Period.of("year", today))]
+    # The years to choose from: those with something delivered, this year and the one that is shown.
+    sold_in = db().execute("SELECT min(order_date) AS first, max(order_date) AS last FROM orders WHERE deleted_at IS NULL "
+                           "AND status = 'delivered' AND order_date BETWEEN %s AND %s",
+                           (FIRST_DAY.isoformat(), day_limits()[1])).fetchone()
+    known = [today.year, period.start.year, period.end.year, *(int(d[:4]) for d in sold_in.values() if d)]
+    years = [(Period.of("year", datetime.date(y, 1, 1)), [Period.of("month", datetime.date(y, m, 1)) for m in range(1, 13)])
+             for y in range(min(known), max(known) + 1)]
     return render_template("analytics.html", period=period, wrong=wrong, overall=next(iter(sales(0)), none),
                            chosen={k: sum(r[k] for r in sold) for k in none},
-                           beside=[p if p.allowed() else None for p in beside],
-                           units={u: Period.of(u, here).args for u in ("day", "month", "year")},
-                           now=Period.of(period.unit or "month", today).args, today=today.isoformat(),
+                           beside=[p if p.allowed() else None for p in beside], quick=quick, years=years, today=today.isoformat(),
                            by_day=by_day, bars=bars if sold and len(dates) > 1 else None,
                            rows=rows[(row_page - 1) * row_size:row_page * row_size] if sold else [],
                            products=products[(top - 1) * size:top * size], most=products[0]["qty"] if products else 0,
                            free=free[(given - 1) * size:given * size], given=given, given_last=given_last,
-                           pages={**period.args, "top": top, "free": given, "days": row_page},
+                           # Only pages past the first are kept: a list that is named in the address is shown open.
+                           pages={**period.args, **{k: n for k, n in (("top", top), ("free", given), ("days", row_page)) if n > 1}},
+                           counts={"free": len(free), "days": len(rows) if sold else 0},
                            top=top, top_last=top_last, row_page=row_page, row_last=row_last, no_cost=no_cost)
 
 if __name__ == "__main__":

@@ -413,6 +413,7 @@ test.describe("admin", () => {
       deliver(name);                                                          // and then it is in the analytics
       await page.goto("/analytics?year=2027&month=5");
       const given = page.locator("#free");
+      await given.locator("summary").click();
       await expect(given.locator("tbody tr")).toHaveText([new RegExp(`05/10/2027\\s*${name}\\s*11 × Gulaman`)]);
       await checkPage(page, info, "admin-analytics-free");
       await given.getByRole("link", { name }).click();

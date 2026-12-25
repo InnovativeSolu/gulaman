@@ -131,7 +131,7 @@ table{width:100%;border-collapse:collapse}
 .muted,.empty-state{color:var(--muted)}
 .empty-state{padding:24px;text-align:center;border:2px dashed var(--control);border-radius:16px}
 .calhead{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
-.calhead :is(h1,h2){margin:0;min-width:10ch;text-align:center;font-size:1.5rem}
+.calhead h1{margin:0;min-width:10ch;text-align:center}
 .cal{margin-top:16px;table-layout:fixed;border-collapse:separate;border-spacing:0;border:2px solid var(--edge);border-radius:16px;overflow:hidden}
 .cal th{padding:8px 4px;background:var(--edge);color:var(--on-edge);font-size:.8125rem}
 .cal td{height:64px;border:solid var(--line);border-width:1px 0 0 1px;vertical-align:top;padding:0;background:var(--card)}
@@ -330,16 +330,48 @@ dialog[aria-busy] .modal-body{opacity:.6}
 #ask .actions button{flex:1 1 auto}
 /* analytics */
 h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
-.units{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 16px}
-.units .btn{width:100%;padding:8px 4px}
-.units [aria-current]{background:var(--ink);color:var(--card)}
-#period{margin-top:24px;scroll-margin-top:16px}
-#period .calhead{margin-bottom:16px}
-.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.tiles .card{padding:12px 16px}
-.tiles dd{font-size:1.25rem;font-weight:700;white-space:nowrap}
-@media (min-width:860px){.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}.tiles .card{padding:12px}}
-.stats{padding:16px;margin-bottom:16px}
+.numbers{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin:0}
+.numbers dt{font-size:.875rem}
+.numbers dd{font-size:1.0625rem;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+#overall h2{margin:0 0 4px;font-size:.875rem}
+/* the chosen days: arrows for one step, the button in the middle for everything else */
+.datebar{position:relative;display:flex;gap:8px;max-width:480px;margin:20px auto 12px}
+.datebar>.btn{flex:none;width:48px;padding:0}
+.datebar>.filterbox{flex:1;min-width:0}
+.datebar>.filterbox>summary{width:100%;padding:8px;font-size:1.125rem}
+.datebar>.filterbox>summary::after{content:"";flex:none;width:8px;height:8px;margin-top:-4px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.datebar>.filterbox[open]>summary::after{margin-top:4px;transform:rotate(225deg)}
+.datebar .filterpanel{left:0;width:auto;max-height:none;overflow:visible}
+.datebar .filterpanel .actions{position:static;margin:0;padding:8px 0 0;border:0}
+.quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.quick a,.months a,.yearhead a{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:10px;color:var(--ink);font-weight:600;font-size:.9375rem;text-decoration:none}
+.quick a{background:var(--soft)}
+.year{padding-top:8px;border-top:1px solid var(--line)}
+.yearhead{display:flex;align-items:center;justify-content:center}
+.yearhead a{flex:1;font-size:1.0625rem;text-decoration:underline;text-underline-offset:4px}
+.yearhead button{width:44px;padding:0;border:0;background:none;color:var(--ink);font-size:1.25rem}
+.yearhead button:disabled{opacity:.3;cursor:default}
+.months{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 8px}
+.choose a:hover{background:var(--hover)}
+.choose a[aria-current]{background:var(--accent);color:var(--accent-ink)}
+.byday{margin-top:8px;border-top:1px solid var(--line)}
+.byday>summary{display:flex;align-items:center;min-height:44px;color:var(--accent2);font-weight:600;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.byday[open] .closed,.byday:not([open]) .opened,.filterpanel:has(.byday[open]) .choose{display:none}
+.filterpanel:has(.byday[open]) .byday{margin:0;border:0}
+#period{padding:16px}
+#period .numbers div:first-child{flex:0 0 100%;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#period .numbers div:first-child dd{font-size:2rem;line-height:1.2;letter-spacing:-.02em}
+/* lists that open with a tap */
+.lists{margin-top:16px;border-bottom:1px solid var(--line)}
+.stats{border-top:1px solid var(--line)}
+.stats[open]{padding-bottom:16px}
+.stats>summary{display:flex;align-items:center;gap:12px;min-height:52px;list-style:none;cursor:pointer}
+.stats>summary::-webkit-details-marker{display:none}
+.stats>summary h2{flex:1;margin:0;font-size:1rem}
+.stats>summary span{color:var(--muted)}
+.stats>summary::after{content:"";flex:none;width:8px;height:8px;margin:-4px 4px 0 0;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.stats[open]>summary::after{margin-top:4px;transform:rotate(225deg)}
+.stats p{margin:8px 0 0}
 .stats th,.stats td{padding:0 8px;height:44px;border-bottom:1px solid var(--line);text-align:left;font-size:.9375rem}
 .stats thead th{height:32px;color:var(--muted);font-size:.8125rem;font-weight:600}
 .stats tbody th{font-weight:400;overflow-wrap:anywhere}
@@ -349,9 +381,6 @@ h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
 .bar{display:block;width:100%;height:12px}
 .bar rect{fill:var(--accent)}
 @media (max-width:600px){
-  /* one line each, so a big amount never breaks */
-  .tiles{grid-template-columns:minmax(0,1fr);gap:8px}
-  .tiles .card{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .stats th,.stats td{padding:0 4px;font-size:.875rem}
   .stats .barcell{width:24%}
   /* four columns don't fit: date and orders, below them gross and net */
@@ -363,16 +392,18 @@ h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
   .money-table [data-says]::before{content:attr(data-says) " ";color:var(--muted)}
 }
 /* plots: one bar per day or month */
-.plot{padding:16px;margin-bottom:16px}
+.plot{margin-top:12px}
 .says{margin:0 0 8px;min-height:24px;color:var(--muted);font-variant-numeric:tabular-nums}
 .says.on{color:var(--ink);font-weight:600}
 .plotrow{display:flex}
 .side{flex:none}
-.bars{flex:1;min-width:0;width:100%;touch-action:pan-y}
+.bars{flex:1;min-width:0;width:100%;overflow:visible;touch-action:pan-y}      /* the last label may stick out a little */
 .plot text{fill:var(--muted);font-size:.75rem;text-anchor:middle}
 .plot .side text{text-anchor:end}
 .plot line{stroke:var(--line)}
 .column{fill:transparent}
 .on>.column{fill:var(--soft)}
 .mark{fill:var(--accent);pointer-events:none}
-@media (max-width:600px){.plot{padding:16px 12px}.plot text{font-size:.6875rem}.plot tspan{display:none}}
+@media (min-width:480px){.quick{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:359px){.datebar>.filterbox>summary{font-size:1rem}}
+@media (max-width:600px){.plot text{font-size:.6875rem}.plot tspan{display:none}}

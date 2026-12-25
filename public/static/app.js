@@ -485,6 +485,22 @@ document.querySelectorAll(".plot").forEach(function (plot) {
   });
 });
 
+// Analytics: one year of months at a time.
+(function () {
+  var years = Array.from(document.querySelectorAll(".year"));
+  function show(now) { years.forEach(function (y) { y.hidden = y !== now; }); }
+  if (years.length) show(document.querySelector(".year[data-now]"));
+  years.forEach(function (year, i) {
+    year.addEventListener("click", function (e) {
+      var by = e.target.dataset.by, now = years[i + +by];
+      if (!by || !now) return;
+      show(now);
+      var same = now.querySelector('[data-by="' + by + '"]');
+      (same.disabled ? now.querySelector("a") : same).focus();      // the button that was pressed is hidden now
+    });
+  });
+})();
+
 // Orders and Analytics: one calendar for the first and last day, in place of the two date boxes (which are still sent).
 (function () {
   var box = document.querySelector(".range"), panel = document.querySelector(".filterbox");
