@@ -333,6 +333,10 @@ h2{margin:0 0 8px;font-size:1.125rem;font-weight:800;line-height:1.25}
 .numbers{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin:0}
 .numbers dt{font-size:.875rem}
 .numbers dd{font-size:1.0625rem;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* three in a row on a phone, all five on a wider screen; a very long amount moves to the next row */
+#overall .numbers{justify-content:flex-start}
+#overall .numbers div{flex:0 0 calc((100% - 16px)/3)}
+@media (min-width:680px){#overall .numbers div{flex:1 0 0}}
 #overall h2{margin:0 0 4px;font-size:.875rem}
 /* the chosen days: arrows for one step, the button in the middle for everything else */
 .datebar{position:relative;display:flex;gap:8px;max-width:480px;margin:20px auto 12px}

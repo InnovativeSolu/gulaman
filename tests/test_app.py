@@ -1296,7 +1296,7 @@ def test_analytics_adds_up(app, admin):
     assert t["Most ordered products"] == [["Leche flan", "9"], ["Gulaman", "5"]]
     assert t["Day by day"] == [["12/05/2026", "2", "₱1,200.21", "₱1,200.21"], ["12/31/2026", "1", "₱1,000.00", "₱1,000.00"]]     # no costs yet: net = gross
     assert _sums(html, "period") == ["₱2,200.21", "₱2,200.21", "₱0", "3", "₱225"]
-    assert _sums(html, "overall") == ["₱2,257.21", "₱2,257.21", "5"]      # every year
+    assert _sums(html, "overall") == ["₱2,257.21", "₱2,257.21", "₱0", "5", "₱375"]      # every year
     html = admin.get("/analytics?from=2026-01-01&to=2026-12-31").text
     months = {r[0]: r[1:] for r in _stats(html)["Month by month"]}
     assert len(months) == 12 and months["Dec 2026"] == ["3", "₱2,200.21", "₱2,200.21"]
@@ -1305,7 +1305,7 @@ def test_analytics_adds_up(app, admin):
 
 
 def _sums(html, part):
-    """The numbers of a part of the page: gross, net, cost, orders, delivery fee (overall: gross, net, orders)."""
+    """The numbers of a part of the page: gross, net, cost, orders, delivery fee."""
     return re.findall(r"<dd>(.*?)</dd>", re.search(rf'<section[^>]* id="{part}".*?</section>', html, re.DOTALL)[0])
 
 
@@ -1393,7 +1393,7 @@ def test_everything_in_the_analytics_follows_the_dates(app, admin):
     _deliver(app)
     html = admin.get("/analytics?from=2026-12-05&to=2027-01-10").text          # both of these days are in it
     t = _stats(html)
-    assert _sums(html, "period") == ["₱1,500", "₱1,500", "₱0", "2", "₱0"] and _sums(html, "overall")[2] == "4"
+    assert _sums(html, "period") == ["₱1,500", "₱1,500", "₱0", "2", "₱0"] and _sums(html, "overall")[3] == "4"
     assert t["Most ordered products"] == [["Gulaman", "7"]]
     assert [r[1] for r in t["Orders with free products"]] == ["On 2026-12-05", "On 2027-01-10"]
     assert [r[0] for r in t["Day by day"]] == ["12/05/2026", "01/10/2027"]
@@ -1455,7 +1455,8 @@ def test_the_delivery_fee_is_shown_but_not_in_the_sales(app, admin):
     _deliver(app)
     html = admin.get("/analytics?year=2026&month=12").text
     assert _stats(html)["Day by day"] == [["12/05/2026", "3", "₱1,800.00", "₱1,800.00"]] and html.count("<dd>₱1,800</dd>") == 4
-    assert html.count("<dt>Delivery fee</dt><dd>₱150</dd>") == 1
+    assert html.count("<dt>Delivery fee</dt><dd>₱150</dd>") == 2          # overall and the chosen dates
+    assert re.findall("<dt>(.*?)</dt>", html) == ["Gross", "Net", "Product cost", "Orders", "Delivery fee"] * 2
     assert "12/05/2026: ₱1,800.00, 3 orders" in html
     assert "/orders?from=2026-12-05&amp;to=2026-12-05&amp;status=delivered" in html      # the day opens what was counted
 

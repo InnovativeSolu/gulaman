@@ -596,6 +596,7 @@ test.describe("admin", () => {
       await page.goto("/analytics?year=2027&month=1");
       await expect(page.locator("#period dt")).toHaveText(["Gross", "Net", "Product cost", "Orders", "Delivery fee"]);
       await expect(sums).toHaveText(["₱10,800", "₱3,591", "₱7,209", "1", "₱250.50"]);                  // 18 × 600, minus 18 × 400.50; the fee is only shown
+      await expect(page.locator("#overall dt")).toHaveText(["Gross", "Net", "Product cost", "Orders", "Delivery fee"]);
       const all = await overall.allTextContents();
       await button.click();                                                                       // 1
       await expect(year).toHaveCount(1);
@@ -775,7 +776,7 @@ test.describe("admin", () => {
       if (path === "/orders" || path.startsWith("/analytics?from")) await page.locator(".filterbox > summary").click();
       await page.locator("details.stats:not([open]) > summary").evaluateAll((e) => e.forEach((s) => (s as HTMLElement).click()));
       await expect(page.locator("main")).toBeVisible();
-      await page.locator(".money-table td:not(:nth-child(2)), #overall div:not(:last-child) dd, #period dd").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
+      await page.locator(".money-table td:not(:nth-child(2)), .numbers dd").evaluateAll((e) => e.forEach((td) => { td.textContent = "₱1,253,880.00"; }));      // a good year
       await fits(page, path);
     }
     await page.goto("/orders?q=Ana");

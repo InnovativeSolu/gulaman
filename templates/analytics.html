@@ -4,6 +4,16 @@
 {# Products: each row is its own bar; the number is always written out, the bar only helps to compare. #}
 {% macro bar(value, most) %}<td class="barcell" aria-hidden="true"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none"><rect width="{{ '%.2f'|format(100 * value / most) if most else 0 }}" height="10"></rect></svg></td>{% endmacro %}
 {% macro number(name, value) %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endmacro %}
+{# The same numbers in the same order for overall and for the chosen dates. #}
+{% macro numbers(sums) %}
+<dl class="numbers">
+  {{ number('Gross', sums['sales']|short_peso) }}
+  {{ number('Net', sums['net']|short_peso) }}
+  {{ number('Product cost', sums['cost']|short_peso) }}
+  {{ number('Orders', '{:,}'.format(sums['orders'])) }}
+  {{ number('Delivery fee', sums['fee']|short_peso) }}
+</dl>
+{% endmacro %}
 {% macro to(p) %}{{ url_for('analytics', **p.args) }}{% endmacro %}
 {% macro choice(p, name) %}<a href="{{ to(p) }}"{% if p == period %} aria-current="true"{% endif %}>{{ name }}</a>{% endmacro %}
 {# A list that opens with a tap; it is open when its page is in the address. #}
@@ -17,11 +27,7 @@
 <h1>Analytics</h1>
 <section id="overall" aria-labelledby="overall-name">
   <h2 id="overall-name">Overall</h2>
-  <dl class="numbers">
-    {{ number('Gross', overall['sales']|short_peso) }}
-    {{ number('Net', overall['net']|short_peso) }}
-    {{ number('Orders', '{:,}'.format(overall['orders'])) }}
-  </dl>
+  {{ numbers(overall) }}
 </section>
 
 <div class="datebar">
@@ -61,13 +67,7 @@
 {% if wrong %}<p class="flash bad" role="alert">{{ wrong }} Showing {{ period.name }}.</p>{% endif %}
 
 <section class="card" id="period" aria-labelledby="period-name">
-  <dl class="numbers">
-    {{ number('Gross', chosen['sales']|short_peso) }}
-    {{ number('Net', chosen['net']|short_peso) }}
-    {{ number('Product cost', chosen['cost']|short_peso) }}
-    {{ number('Orders', '{:,}'.format(chosen['orders'])) }}
-    {{ number('Delivery fee', chosen['fee']|short_peso) }}
-  </dl>
+  {{ numbers(chosen) }}
   {% if bars %}{{ bar_plot(('Daily' if by_day else 'Monthly') ~ ' gross, ' ~ period.name, bars) }}{% endif %}
 </section>
 {% if no_cost %}
