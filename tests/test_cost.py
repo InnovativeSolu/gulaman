@@ -57,10 +57,10 @@ def test_net_is_gross_minus_cost(app, admin):
     deliver(app)
     order(admin, customer_name="Not delivered yet", qty="5")
     t, html = tiles(admin)
-    assert t == {"Gross": "₱1,260", "Net": "₱508.50", "Product cost": "₱751.50", "Orders": "2", "Delivery fee": "₱100"}      # only shown
+    assert t == {"Gross": "₱1,260", "Net": "₱508.50", "Cost": "₱751.50", "Orders": "2", "Delivery fee": "₱100"}      # only shown
     assert _stats(html)["Day by day"] == [["12/05/2026", "2", "₱1,260.00", "₱508.50"]]
     t, html = tiles(admin, "from=2026-01-01&to=2026-12-31")
-    assert t == {"Gross": "₱1,560", "Net": "₱628", "Product cost": "₱932", "Orders": "3", "Delivery fee": "₱150"}
+    assert t == {"Gross": "₱1,560", "Net": "₱628", "Cost": "₱932", "Orders": "3", "Delivery fee": "₱150"}
     assert _stats(html)["Month by month"][10:] == [["Nov 2026", "1", "₱300.00", "₱119.50"], ["Dec 2026", "2", "₱1,260.00", "₱508.50"]]
     assert 'id="no-cost"' not in html
 
@@ -79,14 +79,14 @@ def test_an_order_keeps_the_cost_of_when_it_was_made(app, admin):
 def test_the_first_cost_also_counts_for_orders_already_made(app, admin):
     order(admin); order(admin); deliver(app)
     t, html = tiles(admin)
-    assert (t["Product cost"], t["Net"]) == ("₱0", "₱1,200")
+    assert (t["Cost"], t["Net"]) == ("₱0", "₱1,200")
     note = re.search(r'id="no-cost">(.*?)</p>', html, re.DOTALL)[1]
     assert "The net, overall and for December 2026, is too high." in note and "Gulaman" in note
     before = [{**o} for o in rows(app)]
     save(admin, "100")
     assert last_log(app) == ("changed", "Gulaman", "Cost: empty → ₱100.00\nCost in 2 orders already made: empty → ₱100.00")
     t, html = tiles(admin)
-    assert (t["Product cost"], t["Net"]) == ("₱400", "₱800") and 'id="no-cost"' not in html
+    assert (t["Cost"], t["Net"]) == ("₱400", "₱800") and 'id="no-cost"' not in html
     assert rows(app) == before                                                # the orders themselves are as they were
 
 
@@ -157,7 +157,7 @@ def test_a_free_product_costs_something_and_the_net_can_be_a_loss(app, admin):
     save(admin, "100")
     order(admin, product_id=["1", "1"], qty=["1", "4"], price=["300", "0"], gift=["", "1"], down_payment="0", delivery_fee="0"); deliver(app)
     t, _ = tiles(admin)
-    assert (t["Gross"], t["Product cost"], t["Net"]) == ("₱300", "₱500", "−₱200")
+    assert (t["Gross"], t["Cost"], t["Net"]) == ("₱300", "₱500", "−₱200")
 
 
 def test_cancelled_orders_cost_nothing(app, admin):
@@ -243,9 +243,9 @@ def test_orders_saved_by_an_older_version_have_the_cost_of_the_product(app, admi
     with app.connect() as con:
         con.execute("UPDATE order_items SET unit_cost = NULL")
     t, html = tiles(admin)
-    assert t["Product cost"] == "₱200" and 'id="no-cost"' not in html
+    assert t["Cost"] == "₱200" and 'id="no-cost"' not in html
     save(admin, "150")                                                        # the new cost is not for that order
-    assert line_costs(app) == [100] and tiles(admin)[0]["Product cost"] == "₱200"
+    assert line_costs(app) == [100] and tiles(admin)[0]["Cost"] == "₱200"
 
 
 def test_costs_are_in_the_backup(app, admin, tmp_path):

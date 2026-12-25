@@ -1456,7 +1456,7 @@ def test_the_delivery_fee_is_shown_but_not_in_the_sales(app, admin):
     html = admin.get("/analytics?year=2026&month=12").text
     assert _stats(html)["Day by day"] == [["12/05/2026", "3", "₱1,800.00", "₱1,800.00"]] and html.count("<dd>₱1,800</dd>") == 4
     assert html.count("<dt>Delivery fee</dt><dd>₱150</dd>") == 2          # overall and the chosen dates
-    assert re.findall("<dt>(.*?)</dt>", html) == ["Gross", "Net", "Product cost", "Orders", "Delivery fee"] * 2
+    assert re.findall("<dt>(.*?)</dt>", html) == ["Gross", "Net", "Cost", "Orders", "Delivery fee"] * 2
     assert "12/05/2026: ₱1,800.00, 3 orders" in html
     assert "/orders?from=2026-12-05&amp;to=2026-12-05&amp;status=delivered" in html      # the day opens what was counted
 

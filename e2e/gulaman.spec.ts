@@ -594,9 +594,9 @@ test.describe("admin", () => {
     sql(`INSERT INTO orders (customer_name, order_date, items, total, status) VALUES ('${old}', '2024-03-15', 'x', 700, 'delivered')`);
     try {
       await page.goto("/analytics?year=2027&month=1");
-      await expect(page.locator("#period dt")).toHaveText(["Gross", "Net", "Product cost", "Orders", "Delivery fee"]);
+      await expect(page.locator("#period dt")).toHaveText(["Gross", "Net", "Cost", "Orders", "Delivery fee"]);
       await expect(sums).toHaveText(["₱10,800", "₱3,591", "₱7,209", "1", "₱250.50"]);                  // 18 × 600, minus 18 × 400.50; the fee is only shown
-      await expect(page.locator("#overall dt")).toHaveText(["Gross", "Net", "Product cost", "Orders", "Delivery fee"]);
+      await expect(page.locator("#overall dt")).toHaveText(["Gross", "Net", "Cost", "Orders", "Delivery fee"]);
       const all = await overall.allTextContents();
       await button.click();                                                                       // 1
       await expect(year).toHaveCount(1);
@@ -650,6 +650,26 @@ test.describe("admin", () => {
     await page.goto("/analytics?from=2027-02-03&to=2027-01-22");
     await expect(page.getByRole("alert")).toContainText("“From” is after “To”. Swap the two dates.");
     await expect(page.getByRole("alert")).toBeInViewport();
+  });
+
+  test("analytics: the overall numbers are spaced evenly", async ({ page }) => {
+    await page.goto("/analytics");
+    const boxes = (part: string) => page.locator(`${part} .numbers div`).evaluateAll((e) => e.map((d) => d.getBoundingClientRect().toJSON()));
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const part of ["#overall", "#period"]) {                                                // gross on top, below it two columns of the same width
+      const [gross, net, cost, orders, fee] = await boxes(part);
+      expect([net.x, orders.x]).toEqual([gross.x, gross.x]);
+      expect(fee.x).toBe(cost.x);
+      expect([cost.y, fee.y]).toEqual([net.y, orders.y]);
+      expect(cost.width).toBeCloseTo(net.width, 0);
+      expect(cost.right).toBeCloseTo(gross.right, 0);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });                                    // one row, the same gap everywhere, up to the edge
+    const all = await boxes("#overall"), edge = (await page.locator("#overall .numbers").boundingBox())!;
+    expect(new Set(all.map((b) => b.y)).size).toBe(1);
+    const gaps = all.slice(1).map((b, i) => b.x - all[i].right);
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1);
+    expect(all[4].right).toBeCloseTo(edge.x + edge.width, 0);
   });
 
   test("analytics without JavaScript: every year and the two date boxes are there", async ({ browser }, info) => {
@@ -839,7 +859,7 @@ test.describe("admin", () => {
       await save();
       await page.goto(month);
       await expect(note).toHaveCount(0);
-      await expect(tile("Product cost")).toHaveText("₱300");
+      await expect(tile("Cost")).toHaveText("₱300");
       await expect(tile("Net")).toHaveText("₱200");
       await page.goto("/products");
       await cost.fill("70");

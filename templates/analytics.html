@@ -9,7 +9,7 @@
 <dl class="numbers">
   {{ number('Gross', sums['sales']|short_peso) }}
   {{ number('Net', sums['net']|short_peso) }}
-  {{ number('Product cost', sums['cost']|short_peso) }}
+  {{ number('Cost', sums['cost']|short_peso) }}
   {{ number('Orders', '{:,}'.format(sums['orders'])) }}
   {{ number('Delivery fee', sums['fee']|short_peso) }}
 </dl>
