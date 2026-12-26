@@ -1,5 +1,6 @@
 """Product cost: gross sales minus the cost of the products = net."""
 import re
+from decimal import Decimal
 
 import pytest
 from conftest import ORDER, cancel
@@ -90,17 +91,24 @@ def test_the_first_cost_also_counts_for_orders_already_made(app, admin):
     assert rows(app) == before                                                # the orders themselves are as they were
 
 
-def test_a_wrong_cost_can_be_corrected_in_orders_already_made(app, admin):
-    save(admin, "1000"); order(admin)
-    add_product(admin, "Sago", "50"); save(admin, "20", pid="2", name="Sago", price="50")
-    order(admin, product_id="2", price="50", down_payment="0")
-    save(admin, "100")
-    assert line_costs(app) == [1000, 20]                                      # not by itself
-    save(admin, "100", past="1")                                              # also when the cost was right by now
-    assert line_costs(app) == [100, 20] and last_log(app)[2] == "Cost in 1 order already made: ₱1,000.00 → ₱100.00"
+@pytest.mark.parametrize("more", [{}, {"past": "1"}])
+def test_a_new_cost_never_changes_an_order_already_made(app, admin, more):
+    """past = the tick "Use this cost in orders already made too", which there was until 2026-12-26: an old page can still send it."""
+    save(admin, "100"); order(admin); order(admin); deliver(app)
+    order(admin, customer_name="Not delivered yet")
+    def analytics():
+        return admin.get("/analytics?year=2026&month=12").text.split("<h1>Analytics</h1>")[1]          # without the messages above it
+    lines, orders, page = rows(app, "order_items"), rows(app), analytics()
+    assert line_costs(app) == [100, 100, 100] and tiles(admin)[0]["Cost"] == "₱400"
+    for cost in ("250", "0", "99.50"):
+        assert save(admin, cost, **more).status_code == 302 and cost_of(app) == Decimal(cost)
+        assert rows(app, "order_items") == lines and rows(app) == orders
+        assert analytics() == page
+    assert last_log(app) == ("changed", "Gulaman", "Cost: ₱0.00 → ₱99.50")
     n = len(rows(app, "activity"))
-    save(admin, "100", past="1")
-    assert len(rows(app, "activity")) == n                                    # nothing left to correct, nothing said
+    save(admin, "99.50", **more)                                              # the same cost again
+    assert rows(app, "order_items") == lines and len(rows(app, "activity")) == n
+    assert 'name="past"' not in admin.get("/products").text
 
 
 def test_cost_may_be_empty_until_it_is_known_and_0_is_known(app, admin):
@@ -148,7 +156,7 @@ def test_two_admins_change_the_cost(app, admin):
 def test_one_wrong_product_saves_no_cost_at_all(app, admin):
     add_product(admin, "Sago", "50"); order(admin)
     r = admin.post("/products/save", data={"id": ["1", "2"], "name": ["Gulaman", "Sago"], "price": ["300", "0"], "cost": ["100", "20"],
-                                           "was": was(admin.get("/products").text), "past": ["1"]})
+                                           "was": was(admin.get("/products").text)})
     assert r.status_code == 400 and cost_of(app) is None and line_costs(app) == [None]
     assert 'value="100"' in r.text                                            # what was typed is kept
 
@@ -230,8 +238,8 @@ def test_an_order_saved_during_a_cost_change_gets_the_new_cost(app, admin):
     assert sent == [302] and line_costs(app) == [100]
 
 
-def test_an_edit_during_a_correction_neither_fails_nor_brings_the_old_cost_back(app, admin):
-    save(admin, "1000"); order(admin)
+def test_an_edit_while_the_first_cost_is_saved_neither_fails_nor_loses_it(app, admin):
+    order(admin)
     sent = _while_a_cost_is_being_saved(app, lambda: admin.post("/orders/1/edit", data={**ORDER, "note": "x"}),
                                         ["UPDATE products SET cost = 100", "UPDATE order_items SET unit_cost = 100"])
     assert sent == [302] and line_costs(app) == [100] and rows(app)[0]["note"] == "x"

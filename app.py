@@ -1084,19 +1084,17 @@ def product_code(p):
         said += (f"{p['cost']:.2f}",)
     return hashlib.sha256(repr(said).encode()).hexdigest()[:16]
 
-def cost_of_past_orders(pid, before, cost, correct):
-    """Notes the cost on lines of orders already made: those without one, or all of them to correct a mistake.
+def cost_of_past_orders(pid, before, cost):
+    """Notes the cost on lines of orders already made that have none. One that is there never changes (tofu, 2026-12-26).
     before = the product's cost until now: what a line without one had, if there was any.
     Returns what to say about it in the log."""
-    if before is not None and not correct:
+    if before is not None:
         cost = before
-    had = db().execute("SELECT DISTINCT order_id, unit_cost FROM order_items WHERE product_id = %s "
-                       "AND unit_cost IS DISTINCT FROM %s AND (unit_cost IS NULL OR %s)", (pid, cost, correct)).fetchall()
-    if not had:
+    n = db().execute("SELECT count(DISTINCT order_id) AS n FROM order_items WHERE product_id = %s AND unit_cost IS NULL", (pid,)).fetchone()["n"]
+    if not n:
         return []
-    db().execute("UPDATE order_items SET unit_cost = %s WHERE product_id = %s AND (unit_cost IS NULL OR %s)", (cost, pid, correct))
-    n, was = len({r["order_id"] for r in had}), sorted({r["unit_cost"] for r in had if r["unit_cost"] is not None})
-    return [f"Cost in {n:,} order{'' if n == 1 else 's'} already made: {', '.join(map(peso, was)) or 'empty'} → {peso(cost)}"]
+    db().execute("UPDATE order_items SET unit_cost = %s WHERE product_id = %s AND unit_cost IS NULL", (cost, pid))
+    return [f"Cost in {n:,} order{'' if n == 1 else 's'} already made: empty → {peso(cost)}"]
 
 def products_page(errors=(), new=None, rows=None, status=400):
     """new / rows = what was typed, shown again after an error."""
@@ -1151,7 +1149,7 @@ def products():
 def products_save():
     """Save every product on the page at once: all of them, or none if one is wrong."""
     f = request.form
-    typed = [{"id": i, "name": n, "price": p, "cost": c, "was": w, "past": i in f.getlist("past")} for i, n, p, c, w in
+    typed = [{"id": i, "name": n, "price": p, "cost": c, "was": w} for i, n, p, c, w in
              zip_longest(*(f.getlist(k) for k in ("id", "name", "price", "cost", "was")), fillvalue="")]
     if not typed or not all(re.fullmatch(r"[0-9]{1,18}", t["id"]) for t in typed):
         abort(400)
@@ -1164,7 +1162,7 @@ def products_save():
                 ([row[3] for row in clean],))}
             for t, (name, price, cost, pid) in zip(typed, clean, strict=True):
                 now = {"name": name, "price": price, "cost": cost}
-                if t["was"] == product_code(now) and not t["past"]:        # not touched here: keep what others made of it
+                if t["was"] == product_code(now):        # not touched here: keep what others made of it
                     if p := saved.get(pid):
                         t.update(name=p["name"], price=p["price"], cost=p["cost"], was=product_code(p))
                     continue
@@ -1189,7 +1187,7 @@ def products_save():
                 if changes:
                     db().execute("UPDATE products SET name=%s, price=%s, cost=%s WHERE id=%s", (name, price, now["cost"], pid))
                 if now["cost"] is not None:
-                    changes += cost_of_past_orders(pid, p["cost"], now["cost"], t["past"])
+                    changes += cost_of_past_orders(pid, p["cost"], now["cost"])
                 if changes:
                     log("changed", "product", pid, name, changes)
                     saved[pid] = now

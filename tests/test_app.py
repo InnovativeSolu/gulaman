@@ -254,8 +254,12 @@ def test_saving_while_the_app_starts_elsewhere(app, admin, what):
     app.app.config["PROPAGATE_EXCEPTIONS"], app.app.testing = False, False
     t = threading.Thread(target=starts); t.start()
     try:
+        def cost(n):
+            with app.connect() as con:                  # a line without a cost: saving writes to order_items too
+                con.execute("UPDATE order_items SET unit_cost = NULL")
+            return admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "300", "cost": str(n)})
         send = {"edit": lambda n: admin.post("/orders/1/edit", data=ORDER), "new": lambda n: admin.post("/orders/new", data=ORDER),
-                "cost": lambda n: admin.post("/products/save", data={"id": "1", "name": "Gulaman", "price": "300", "cost": str(n), "past": "1"})}[what]
+                "cost": cost}[what]
         codes = {send(n).status_code for n in range(200)}
     finally:
         stop.set(); t.join()

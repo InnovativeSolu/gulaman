@@ -865,10 +865,9 @@ test.describe("admin", () => {
     }
   });
 
-  test("product cost: the net says what is missing, the first cost fills it in, and a wrong one can be corrected", async ({ page }, info) => {
+  test("product cost: the net says what is missing, the first cost fills it in, and a later one changes no order", async ({ page }, info) => {
     const name = `Halo ${info.project.name}`, tile = (t: string) => page.locator("#period dl > div", { hasText: t }).locator("dd");
     const item = page.locator(".item", { has: page.locator(`[name="name"][value="${name}"]`) }), cost = item.getByLabel("Cost ₱");
-    const past = item.getByRole("checkbox", { name: "Use this cost in orders already made too" });
     const month = "/analytics?year=2028&month=2", note = page.locator("#no-cost");
     const save = async () => { await page.getByRole("button", { name: "Save changes" }).click(); await expect(page.locator(".toast")).toContainText("Products saved."); };
     try {
@@ -878,7 +877,6 @@ test.describe("admin", () => {
       await add.getByLabel("Price ₱").fill("100");
       await add.getByRole("button", { name: "Add product" }).click();                        // the cost may be left out
       await expect(item).toBeVisible();
-      await expect(past).toHaveCount(0);
       await page.goto("/orders/new?date=2028-02-03");
       await fillOrder(page, name, "100");
       await page.selectOption('[name="product_id"]', { label: name });
@@ -908,19 +906,10 @@ test.describe("admin", () => {
       await save();
       await page.goto(month);
       await expect(tile("Net")).toHaveText("₱200");                           // a new cost is for new orders
+      await expect(tile("Cost")).toHaveText("₱300");
       await page.goto("/products");
-      await past.check();
-      const send = page.getByRole("button", { name: "Save changes" });
-      await send.click();
-      expect(await answer(page, false)).toContain(`Change the cost in orders already made? Every order with ${name} gets the cost on this page`);
-      await expect(past).toBeChecked();                                                      // "no" saved nothing
-      await send.click();
-      await answer(page, true);
-      await expect(page.locator(".toast")).toContainText("Products saved.");
-      await expect(past).not.toBeChecked();
-      await page.goto(month);
-      await expect(tile("Net")).toHaveText("₱150");
-      await page.goto("/products");
+      await expect(cost).toHaveValue("70.00");
+      await expect(item.getByRole("checkbox")).toHaveCount(0);                               // nothing here changes old orders
       await cost.fill("");                                                                   // known once: 0 or more, not empty
       await page.getByRole("button", { name: "Save changes" }).click();
       await expect(item.locator(".error")).toHaveText("Type the cost, or 0 if it costs nothing.");

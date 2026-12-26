@@ -158,10 +158,6 @@ function contents(form) { return new URLSearchParams(new FormData(form)).toStrin
   });
   if (!list) return;
   watch(add, list, "Add the new product without saving the rest?", "Your product changes below are not saved yet. They will be lost.", "Add and lose changes");
-  list.addEventListener("submit", function (e) {
-    var names = Array.from(list.querySelectorAll('[name="past"]:checked'), function (tick) { return tick.closest(".item").getAttribute("aria-label"); });
-    if (names.length) sure(e, "Change the cost in orders already made?", "Every order with " + names.join(", ") + " gets the cost on this page, also if it had another one. The net of past months changes, and you can't undo this.", "Change them");
-  });
   watch(list, add, "Save without adding the new product?", "The new product above is not added yet. What you typed will be lost.", "Save and lose it");
 })();
 

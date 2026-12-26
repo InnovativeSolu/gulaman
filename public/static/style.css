@@ -244,7 +244,6 @@ input[readonly],.check:has(:disabled),.check :disabled{cursor:not-allowed}
 .notice{margin:12px 0;padding:8px 16px;border:2px solid;border-radius:12px;overflow-wrap:anywhere}
 .notice a{color:inherit}
 .money{display:grid;grid-template-columns:128px 128px;gap:0 16px;align-items:start}
-.product .check{grid-column:1/-1;margin:0}
 .account.off{background:var(--empty);border-style:dashed}
 .gone{margin-top:24px;padding:16px}
 .gone ul{list-style:none;margin:0;padding:0}
