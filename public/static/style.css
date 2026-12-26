@@ -130,8 +130,12 @@ table{width:100%;border-collapse:collapse}
 .list tbody tr:last-child td{border-bottom:0}
 .muted,.empty-state{color:var(--muted)}
 .empty-state{padding:24px;text-align:center;border:2px dashed var(--control);border-radius:16px}
-.calhead{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
-.calhead h1{margin:0;min-width:10ch;text-align:center}
+/* fixed places: a longer month name moves no button, and neither does the scrollbar of a month with more weeks */
+html:has(.cal){overflow-y:scroll}
+.calhead{display:grid;grid-template-columns:44px minmax(0,1fr) 44px auto;align-items:center;gap:12px;max-width:27.5rem;margin:0 auto}
+.calhead h1{margin:0;text-align:center}
+.calhead .btn{padding:8px 0}
+.calhead .btn:last-child{padding:8px 20px}
 .cal{margin-top:16px;table-layout:fixed;border-collapse:separate;border-spacing:0;border:2px solid var(--edge);border-radius:16px;overflow:hidden}
 .cal th{padding:8px 4px;background:var(--edge);color:var(--on-edge);font-size:.8125rem}
 .cal td{height:64px;border:solid var(--line);border-width:1px 0 0 1px;vertical-align:top;padding:0;background:var(--card)}
@@ -173,9 +177,11 @@ dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .flash:is(.pending,.processing,.delivered,.cancelled){border-color:currentColor}
 @media (max-width:600px){
   .cal td{height:53px}
-  .filterbox>summary,.calhead .btn,.account .actions .btn{padding:8px 12px}
-  .calhead{gap:12px 8px}
-  .calhead .btn{min-width:44px}
+  .filterbox>summary,.calhead .btn:last-child,.account .actions .btn{padding:8px 12px}
+  /* Today always below the month */
+  .calhead{grid-template-columns:44px minmax(0,1fr) 44px;gap:12px 8px;max-width:21.25rem}
+  .calhead .btn:last-child{grid-column:1/-1;justify-self:center}
+  .calhead h1{font-size:clamp(1.125rem,calc((100vw - 136px)/9.4),1.5rem)}          /* "September 2026" on one line, also with larger text */
   .daycell{padding:4px}
   .badge{float:none;display:block;width:fit-content;margin-top:2px}
   .done .badge{padding:0 3px;word-spacing:-2px}          /* room for "✓ 12" */

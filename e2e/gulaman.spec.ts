@@ -66,6 +66,48 @@ test.describe("logged out", () => {
 test.describe("admin", () => {
   test.use({ storageState: AUTH.admin });
 
+  test("calendar: the arrows and Today stay in place, whatever the month", async ({ playwright, baseURL }, info) => {
+    test.skip(info.project.name !== "chromium-desktop-light", "sets its own widths; colours don't matter");
+    // Longest and shortest name; 4, 5 and 6 weeks. A computer's scrollbar takes room, and Playwright hides it unless asked.
+    const months = ["2026&month=2", "2026&month=5", "2026&month=8", "2026&month=9"];
+    // text = the size set in the browser: 16 is normal, 20 is Chrome's "Large".
+    for (const [text, bars, widths] of [[16, false, [320, 360, 390, 430, 600]], [20, false, [390, 430]], [16, true, [601, 768, 1280]], [20, true, [768, 1280]]] as const) {
+      const browser = await playwright.chromium.launch({ args: [`--blink-settings=defaultFontSize=${text}`], ignoreDefaultArgs: bars ? ["--hide-scrollbars"] : [] });
+      try {
+        const page = await browser.newPage({ baseURL, storageState: AUTH.admin });
+        for (const width of widths) {
+          const at = `at ${width}px, text ${text}`;
+          await page.setViewportSize({ width, height: 300 });
+          await page.goto(`/calendar?year=${months[0]}`);
+          const height = await page.evaluate(() => document.documentElement.scrollHeight);
+          await page.setViewportSize({ width, height });                       // four weeks just fit, six do not
+          const seen = [];
+          for (const month of months) {
+            await page.goto(`/calendar?year=${month}`);
+            seen.push(await page.evaluate(() => {
+              const title = document.querySelector(".calhead h1")!, text = document.createRange(); text.selectNodeContents(title);
+              const box = (e: Element) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); };
+              return { places: [...document.querySelectorAll(".calhead .btn"), document.querySelector(".cal thead")!].map(box),
+                       fits: text.getBoundingClientRect().width <= title.clientWidth + 1 && text.getClientRects().length === 1,
+                       bar: innerWidth - document.documentElement.clientWidth, long: document.documentElement.scrollHeight > innerHeight };
+            }));
+          }
+          for (const s of seen) expect(s.places, at).toEqual(seen[0].places);
+          expect(seen.every((s) => s.fits), `the name of the month fits on one line ${at}`).toBe(true);
+          expect(seen.map((s) => s.long), at).toEqual([false, expect.any(Boolean), true, expect.any(Boolean)]);
+          expect(seen.every((s) => s.bar > 0 === bars), `a scrollbar in every month ${at}`).toBe(true);
+          if (bars) {                                                          // an open order dims the whole page, no strip beside it
+            await page.locator("[data-open]").click();
+            await expect(page.locator("dialog[open]")).toBeVisible();
+            expect(await page.evaluate(() => innerWidth - document.documentElement.getBoundingClientRect().width), at).toBe(0);
+          }
+        }
+      } finally {
+        await browser.close();
+      }
+    }
+  });
+
   test("calendar, lists, detail, forms", async ({ page }, info) => {
     await page.goto(JAN + "&day=2027-01-08");                  await checkPage(page, info, "admin-calendar");
     await page.goto("/calendar?day=2031-05-06");               await checkPage(page, info, "admin-calendar-empty");
